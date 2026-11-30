@@ -19,6 +19,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -31,6 +32,7 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.util.Locale
 
 @Composable
 fun HoldToConfirmButton(
@@ -43,16 +45,16 @@ fun HoldToConfirmButton(
     modifier: Modifier = Modifier
 ) {
     val scope = rememberCoroutineScope()
+    val currentOnConfirmed by rememberUpdatedState(onConfirmed)
     var holdProgress by remember { mutableFloatStateOf(0f) }
     val shape = RoundedCornerShape(12.dp)
 
     val gestureModifier = if (!requireHold) {
-        Modifier.clickable { onConfirmed() }
+        Modifier.clickable { currentOnConfirmed() }
     } else {
-        Modifier.pointerInput(holdDurationMs, onConfirmed) {
+        Modifier.pointerInput(holdDurationMs) {
             awaitEachGesture {
                 awaitFirstDown(requireUnconsumed = false)
-                var completed = false
                 val ticker: Job = scope.launch {
                     val start = System.currentTimeMillis()
                     while (true) {
@@ -60,18 +62,16 @@ fun HoldToConfirmButton(
                         val pct = (elapsed.toFloat() / holdDurationMs.toFloat()).coerceIn(0f, 1f)
                         holdProgress = pct
                         if (pct >= 1f) {
-                            completed = true
-                            onConfirmed()
+                            currentOnConfirmed()
                             break
                         }
                         delay(16L)
                     }
                 }
-                waitForUpOrCancellation()
-                ticker.cancel()
-                if (!completed) {
-                    holdProgress = 0f
-                } else {
+                try {
+                    waitForUpOrCancellation()
+                } finally {
+                    ticker.cancel()
                     holdProgress = 0f
                 }
             }
@@ -80,7 +80,7 @@ fun HoldToConfirmButton(
 
     val remainingSeconds = ((1f - holdProgress) * (holdDurationMs / 1000f))
     val displayLabel = if (requireHold && holdProgress > 0.02f) {
-        "Keep holding (${String.format("%.1fs", remainingSeconds)})..."
+        "Keep holding (${String.format(Locale.US, "%.1fs", remainingSeconds)})..."
     } else {
         label
     }

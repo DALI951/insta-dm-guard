@@ -31,7 +31,8 @@ enum class InstagramScreenState {
     DM_AUXILIARY,
     REELS,
     SINGLE_POST,
-    OUTSIDE_DM
+    OUTSIDE_DM,
+    TRANSIENT
 }
 
 data class ScreenClassification(

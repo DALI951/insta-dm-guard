@@ -21,6 +21,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.util.Locale
 
 class PauseTimerService : Service() {
 
@@ -33,38 +34,37 @@ class PauseTimerService : Service() {
         GuardPreferencesRepository.init(applicationContext)
         ensureNotificationChannel(applicationContext)
 
-        if (intent?.action == ACTION_RESUME_NOW) {
+        val pauseUntil = GuardPreferencesRepository.currentSnapshot.pauseUntilEpochMs
+        val now = System.currentTimeMillis()
+        val initialRemainingSec = ((pauseUntil - now + 999L) / 1000L).coerceAtLeast(0L)
+
+        // Always satisfy startForegroundService contract before any stopSelf() on Android 12+
+        promoteToForeground(buildNotification(initialRemainingSec))
+
+        if (intent?.action == ACTION_RESUME_NOW || pauseUntil <= now) {
             resumeNow(applicationContext)
             stopSelf()
             return START_NOT_STICKY
         }
 
-        val pauseUntil = GuardPreferencesRepository.currentSnapshot.pauseUntilEpochMs
-        val now = System.currentTimeMillis()
-        if (pauseUntil <= now) {
-            GuardPreferencesRepository.setPauseUntil(applicationContext, 0L)
-            stopSelf()
-            return START_NOT_STICKY
-        }
+        startTicker()
+        return START_NOT_STICKY
+    }
 
-        val initialRemainingSec = ((pauseUntil - now + 999L) / 1000L).coerceAtLeast(0L)
-        val initialNotification = buildNotification(initialRemainingSec)
+    private fun promoteToForeground(notification: Notification) {
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                 startForeground(
                     NOTIFICATION_ID,
-                    initialNotification,
+                    notification,
                     ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
                 )
             } else {
-                startForeground(NOTIFICATION_ID, initialNotification)
+                startForeground(NOTIFICATION_ID, notification)
             }
         } catch (_: Exception) {
-            // If OS restricts foreground promotion from background, AlarmManager still guarantees auto-resume
+            // AlarmManager still guarantees auto-resume if OS blocks foreground promotion
         }
-
-        startTicker()
-        return START_STICKY
     }
 
     private fun startTicker() {
@@ -97,7 +97,7 @@ class PauseTimerService : Service() {
     private fun buildNotification(remainingSeconds: Long): Notification {
         val mins = remainingSeconds / 60L
         val secs = remainingSeconds % 60L
-        val formatted = String.format("%02d:%02d", mins, secs)
+        val formatted = String.format(Locale.US, "%02d:%02d", mins, secs)
 
         val openAppIntent = PendingIntent.getActivity(
             this,
@@ -108,10 +108,10 @@ class PauseTimerService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val resumeIntent = PendingIntent.getService(
+        val resumeIntent = PendingIntent.getBroadcast(
             this,
             11,
-            Intent(this, PauseTimerService::class.java).apply {
+            Intent(this, PauseAlarmReceiver::class.java).apply {
                 action = ACTION_RESUME_NOW
             },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE

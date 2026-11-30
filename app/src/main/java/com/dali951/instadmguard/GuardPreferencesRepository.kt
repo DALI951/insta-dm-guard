@@ -17,7 +17,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import java.io.IOException
 
 private val Context.guardDataStore: DataStore<Preferences> by preferencesDataStore(
@@ -54,29 +56,45 @@ object GuardPreferencesRepository {
         if (initialized) return
         synchronized(this) {
             if (initialized) return
-            initialized = true
             val appCtx = context.applicationContext
+
+            // Synchronously seed initial snapshot once per process so cold-started Services/Receivers
+            // never evaluate stale defaults before disk I/O completes.
+            val initialPrefs = runBlocking {
+                appCtx.guardDataStore.data
+                    .catch { e ->
+                        if (e is IOException) emit(emptyPreferences()) else throw e
+                    }
+                    .first()
+            }
+            applyPrefs(initialPrefs)
+            initialized = true
+
             scope.launch {
                 appCtx.guardDataStore.data
                     .catch { e ->
                         if (e is IOException) emit(emptyPreferences()) else throw e
                     }
                     .collect { prefs ->
-                        val updated = GuardSettings(
-                            masterEnabled = prefs[KEY_MASTER_ENABLED] ?: true,
-                            pauseUntilEpochMs = prefs[KEY_PAUSE_UNTIL_MS] ?: 0L,
-                            visualShieldEnabled = prefs[KEY_VISUAL_SHIELD] ?: true,
-                            allowSingleDmMedia = prefs[KEY_ALLOW_SINGLE_DM_MEDIA] ?: false,
-                            impulseFrictionEnabled = prefs[KEY_IMPULSE_FRICTION] ?: false,
-                            onboardingCompleted = prefs[KEY_ONBOARDING_COMPLETED] ?: false,
-                            blockedCount = prefs[KEY_BLOCKED_COUNT] ?: 0
-                        )
-                        currentSnapshot = updated
-                        _settingsFlow.value = updated
-                        _restrictedSettingsAckFlow.value = prefs[KEY_RESTRICTED_SETTINGS_ACK] ?: false
+                        applyPrefs(prefs)
                     }
             }
         }
+    }
+
+    private fun applyPrefs(prefs: Preferences) {
+        val updated = GuardSettings(
+            masterEnabled = prefs[KEY_MASTER_ENABLED] ?: true,
+            pauseUntilEpochMs = prefs[KEY_PAUSE_UNTIL_MS] ?: 0L,
+            visualShieldEnabled = prefs[KEY_VISUAL_SHIELD] ?: true,
+            allowSingleDmMedia = prefs[KEY_ALLOW_SINGLE_DM_MEDIA] ?: false,
+            impulseFrictionEnabled = prefs[KEY_IMPULSE_FRICTION] ?: false,
+            onboardingCompleted = prefs[KEY_ONBOARDING_COMPLETED] ?: false,
+            blockedCount = prefs[KEY_BLOCKED_COUNT] ?: 0
+        )
+        currentSnapshot = updated
+        _settingsFlow.value = updated
+        _restrictedSettingsAckFlow.value = prefs[KEY_RESTRICTED_SETTINGS_ACK] ?: false
     }
 
     fun setMasterEnabled(context: Context, enabled: Boolean) {

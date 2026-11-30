@@ -184,4 +184,32 @@ class GuardDecisionEngineTest {
             engine.evaluate(reel, settings, nowMs = 35_300L)
         )
     }
+
+    @Test
+    fun doesNotFireNavigateBackOnTransientSplashOrLoadingFrames() {
+        val engine = GuardDecisionEngine(cooldownMs = 400L)
+        val settings = GuardSettings(masterEnabled = true, visualShieldEnabled = true)
+
+        assertEquals(
+            GuardAction.AllowAndHideShield,
+            engine.evaluate(ScreenClassification(InstagramScreenState.TRANSIENT), settings, nowMs = 500L)
+        )
+    }
+
+    @Test
+    fun allowsSingleDmSharedMediaEvenAfterReadingDmThreadForMinutes() {
+        val engine = GuardDecisionEngine(cooldownMs = 400L)
+        val settings = GuardSettings(masterEnabled = true, visualShieldEnabled = true, allowSingleDmMedia = true)
+
+        // User opens DM_THREAD and reads silently for 45 seconds before tapping shared Reel
+        engine.evaluate(ScreenClassification(InstagramScreenState.DM_THREAD), settings, nowMs = 1_000L)
+        // Transient frame during transition preserves DM_THREAD context
+        engine.evaluate(ScreenClassification(InstagramScreenState.TRANSIENT), settings, nowMs = 46_000L)
+
+        val sharedReel = ScreenClassification(InstagramScreenState.REELS, itemSignature = "reel by @friend")
+        assertEquals(
+            GuardAction.AllowAndHideShield,
+            engine.evaluate(sharedReel, settings, nowMs = 46_150L)
+        )
+    }
 }

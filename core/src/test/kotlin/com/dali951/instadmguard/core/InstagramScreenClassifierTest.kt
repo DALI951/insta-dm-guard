@@ -168,4 +168,98 @@ class InstagramScreenClassifierTest {
         assertEquals(InstagramScreenState.SINGLE_POST, result.state)
         assertNotNull(result.itemSignature)
     }
+
+    @Test
+    fun returnsTransientOnEmptySplashAndAllowsIncomingCallsAndDisappearingDmMedia() {
+        assertEquals(
+            InstagramScreenState.TRANSIENT,
+            InstagramScreenClassifier.classify(emptyList()).state
+        )
+
+        val splashFrame = listOf(
+            UiNode(index = 0, parentIndex = null, className = "android.widget.FrameLayout")
+        )
+        assertEquals(
+            InstagramScreenState.TRANSIENT,
+            InstagramScreenClassifier.classify(splashFrame).state
+        )
+
+        val incomingCall = listOf(
+            UiNode(index = 0, parentIndex = null, text = "Incoming video chat"),
+            UiNode(index = 1, parentIndex = 0, contentDesc = "Accept", isClickable = true),
+            UiNode(index = 2, parentIndex = 0, contentDesc = "Decline", isClickable = true)
+        )
+        assertEquals(
+            InstagramScreenState.DM_AUXILIARY,
+            InstagramScreenClassifier.classify(incomingCall).state
+        )
+
+        val disappearingDmPhoto = listOf(
+            UiNode(index = 0, parentIndex = null, viewId = "com.instagram.android:id/direct_expiring_media_viewer_container")
+        )
+        assertEquals(
+            InstagramScreenState.DM_AUXILIARY,
+            InstagramScreenClassifier.classify(disappearingDmPhoto).state
+        )
+    }
+
+    @Test
+    fun keepsDmThreadWhenSharedReelPreviewCardAppearsAlongsideComposer() {
+        val dmThreadWithSharedReelCard = listOf(
+            UiNode(index = 0, parentIndex = null, viewId = "com.instagram.android:id/direct_thread_content"),
+            UiNode(index = 1, parentIndex = 0, contentDesc = "Reel by @creator_in_chat", isClickable = true),
+            UiNode(
+                index = 2,
+                parentIndex = 0,
+                viewId = "com.instagram.android:id/row_thread_composer_edittext",
+                hintText = "Message...",
+                className = "android.widget.EditText",
+                isEditable = true
+            )
+        )
+        assertEquals(
+            InstagramScreenState.DM_THREAD,
+            InstagramScreenClassifier.classify(dmThreadWithSharedReelCard).state
+        )
+    }
+
+    @Test
+    fun handlesModernAndUnfocusedDirectSearchWhileRejectingExploreSearch() {
+        // Direct search with Meta AI hint and keyboard dismissed (isFocused = false) + Cancel button
+        val unfocusedDirectSearch = listOf(
+            UiNode(
+                index = 0,
+                parentIndex = null,
+                hintText = "Ask Meta AI or search",
+                className = "android.widget.EditText",
+                isEditable = true,
+                isFocused = false
+            ),
+            UiNode(index = 1, parentIndex = null, text = "Cancel", isClickable = true)
+        )
+        assertEquals(
+            InstagramScreenState.DM_AUXILIARY,
+            InstagramScreenClassifier.classify(unfocusedDirectSearch).state
+        )
+
+        // Explore search has Accounts / Audio / Tags / Places filter tabs -> must NOT be DM_AUXILIARY
+        val exploreSearch = listOf(
+            UiNode(
+                index = 0,
+                parentIndex = null,
+                hintText = "Search",
+                className = "android.widget.EditText",
+                isEditable = true,
+                isFocused = true
+            ),
+            UiNode(index = 1, parentIndex = null, text = "Accounts", isSelected = true),
+            UiNode(index = 2, parentIndex = null, text = "Audio"),
+            UiNode(index = 3, parentIndex = null, text = "Tags"),
+            UiNode(index = 4, parentIndex = null, text = "Places")
+        )
+        assertEquals(
+            InstagramScreenState.OUTSIDE_DM,
+            InstagramScreenClassifier.classify(exploreSearch).state
+        )
+    }
 }

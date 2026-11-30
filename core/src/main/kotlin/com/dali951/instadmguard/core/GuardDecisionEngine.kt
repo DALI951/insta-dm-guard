@@ -45,6 +45,11 @@ class GuardDecisionEngine(
         }
 
         return when (classification.state) {
+            InstagramScreenState.TRANSIENT -> {
+                // Cold-start splash or uninflated intermediate transition frame: never fire BACK blindly
+                GuardAction.AllowAndHideShield
+            }
+
             InstagramScreenState.DM_INBOX,
             InstagramScreenState.DM_THREAD,
             InstagramScreenState.DM_AUXILIARY -> {
@@ -158,7 +163,7 @@ class GuardDecisionEngine(
 
     companion object {
         const val DEFAULT_COOLDOWN_MS = 400L
-        const val SINGLE_MEDIA_ENTRY_WINDOW_MS = 2_500L
+        const val SINGLE_MEDIA_ENTRY_WINDOW_MS = 600_000L
         const val SINGLE_MEDIA_SETTLE_MS = 600L
         private const val INITIAL_SIGNATURE_PLACEHOLDER = "__INITIAL__"
     }

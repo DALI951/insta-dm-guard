@@ -6,8 +6,13 @@ object InstagramScreenClassifier {
         "ig_call",
         "call_controls",
         "rtc_call",
+        "rtc_ring",
+        "incoming_call",
         "videocall",
         "direct_camera",
+        "direct_expiring_media",
+        "direct_visual_message",
+        "reel_viewer_direct",
         "gallery_picker",
         "media_picker",
         "camcorder",
@@ -27,10 +32,38 @@ object InstagramScreenClassifier {
         "إنهاء المكالمة"
     )
 
-    private val SEARCH_HINTS = setOf(
-        "search",
-        "rechercher",
-        "بحث"
+    private val CALL_ACCEPT_TOKENS = setOf(
+        "accept",
+        "answer",
+        "accepter",
+        "رد"
+    )
+
+    private val CALL_DECLINE_TOKENS = setOf(
+        "decline",
+        "refuser",
+        "رفض"
+    )
+
+    private val CANCEL_TOKENS = setOf(
+        "cancel",
+        "annuler",
+        "إلغاء"
+    )
+
+    private val EXPLORE_SEARCH_FILTER_TABS = setOf(
+        "for you",
+        "accounts",
+        "audio",
+        "tags",
+        "places",
+        "comptes",
+        "lieux",
+        "pour vous",
+        "حسابات",
+        "مقاطع صوتية",
+        "وسوم",
+        "أماكن"
     )
 
     private val REELS_ID_TOKENS = listOf(
@@ -147,20 +180,32 @@ object InstagramScreenClassifier {
         "reel_viewer"
     )
 
+    private val BLOCKED_SURFACE_ID_TOKENS = listOf(
+        "story_viewer",
+        "reel_viewer",
+        "profile_header",
+        "action_bar_root"
+    )
+
     fun classify(
         nodes: List<UiNode>,
         screenWidth: Int = 1080,
         screenHeight: Int = 2400
     ): ScreenClassification {
         if (nodes.isEmpty()) {
-            return ScreenClassification(InstagramScreenState.OUTSIDE_DM)
+            return ScreenClassification(InstagramScreenState.TRANSIENT)
         }
 
         val byIndex = nodes.associateBy { it.index }
 
         var hasDmAux = false
-        var hasReels = false
+        var hasCallAccept = false
+        var hasCallDecline = false
+
+        var hasStrongReels = false
+        var hasReelByDesc = false
         var reelSignature: String? = null
+
         var hasDmThread = false
         var hasDmInboxId = false
         var dmFolderTabMatches = 0
@@ -169,10 +214,15 @@ object InstagramScreenClassifier {
 
         var hasMainFeedContainer = false
         var hasExploreContainer = false
+        var hasKnownBlockedSurface = false
         var isBottomFeedOrExploreOrProfileSelected = false
         var isHomeSelected = false
 
+        var hasSearchEditField = false
         var hasFocusedSearchInput = false
+        var hasCancelButton = false
+        var exploreFilterTabMatches = 0
+
         var hasSinglePostNode = false
         var singlePostAuthor: String? = null
 
@@ -206,28 +256,47 @@ object InstagramScreenClassifier {
             if (id.contains("explore_grid")) {
                 hasExploreContainer = true
             }
+            if (BLOCKED_SURFACE_ID_TOKENS.any { id.contains(it) } || desc.startsWith("story by ")) {
+                hasKnownBlockedSurface = true
+            }
 
-            // 1. DM_AUXILIARY checks
+            // 1. DM_AUXILIARY checks (calls, incoming calls, camera, expiring media, thread details, IAB)
             if (DM_AUX_ID_TOKENS.any { id.contains(it) }) {
                 hasDmAux = true
             }
             if ((desc in END_CALL_TOKENS || text in END_CALL_TOKENS) && node.isClickable) {
                 hasDmAux = true
             }
-            val isEditField = node.isEditable || cls.contains("edittext")
-            if (isEditField && node.isFocused && (hint in SEARCH_HINTS || text in SEARCH_HINTS || desc in SEARCH_HINTS)) {
-                hasFocusedSearchInput = true
+            if ((desc in CALL_ACCEPT_TOKENS || text in CALL_ACCEPT_TOKENS) && node.isClickable) {
+                hasCallAccept = true
+            }
+            if ((desc in CALL_DECLINE_TOKENS || text in CALL_DECLINE_TOKENS) && node.isClickable) {
+                hasCallDecline = true
             }
 
-            // 2. REELS checks
+            val isEditField = node.isEditable || cls.contains("edittext")
+            if (isEditField && (containsSearchToken(hint) || containsSearchToken(text) || containsSearchToken(desc))) {
+                hasSearchEditField = true
+                if (node.isFocused) {
+                    hasFocusedSearchInput = true
+                }
+            }
+            if ((text in CANCEL_TOKENS || desc in CANCEL_TOKENS) && node.isClickable) {
+                hasCancelButton = true
+            }
+            if (text in EXPLORE_SEARCH_FILTER_TABS || desc in EXPLORE_SEARCH_FILTER_TABS) {
+                exploreFilterTabMatches++
+            }
+
+            // 2. REELS checks (split strong container/tab signals vs TalkBack "Reel by ..." description)
             if (node.isSelected && (desc in REELS_TAB_LABELS || text in REELS_TAB_LABELS)) {
-                hasReels = true
+                hasStrongReels = true
             }
             if (REELS_ID_TOKENS.any { id.contains(it) }) {
-                hasReels = true
+                hasStrongReels = true
             }
             if (REEL_BY_PREFIXES.any { desc.startsWith(it) }) {
-                hasReels = true
+                hasReelByDesc = true
                 if (reelSignature == null) {
                     reelSignature = desc
                 }
@@ -254,7 +323,7 @@ object InstagramScreenClassifier {
             if (text in MESSAGES_HEADERS || desc in MESSAGES_HEADERS) {
                 hasMessagesHeader = true
             }
-            if (text == "notes" || desc == "notes" || hint in SEARCH_HINTS || text in SEARCH_HINTS) {
+            if (text == "notes" || desc == "notes" || containsSearchToken(hint) || containsSearchToken(text)) {
                 hasNotesOrDirectSearch = true
             }
 
@@ -276,7 +345,16 @@ object InstagramScreenClassifier {
             }
         }
 
-        if (hasFocusedSearchInput && !hasExploreContainer && !isBottomFeedOrExploreOrProfileSelected) {
+        if (hasCallAccept && hasCallDecline) {
+            hasDmAux = true
+        }
+
+        val isDirectSearchOverlay = (hasFocusedSearchInput || (hasSearchEditField && hasCancelButton)) &&
+            !hasExploreContainer &&
+            !isBottomFeedOrExploreOrProfileSelected &&
+            exploreFilterTabMatches < 2
+
+        if (isDirectSearchOverlay) {
             hasDmAux = true
         }
 
@@ -284,7 +362,7 @@ object InstagramScreenClassifier {
             return ScreenClassification(state = InstagramScreenState.DM_AUXILIARY)
         }
 
-        if (hasReels) {
+        if (hasStrongReels) {
             return ScreenClassification(
                 state = InstagramScreenState.REELS,
                 dmButtonNodeIndex = explicitDmButtonIndex,
@@ -297,8 +375,18 @@ object InstagramScreenClassifier {
             return ScreenClassification(state = InstagramScreenState.DM_THREAD)
         }
 
+        if (hasReelByDesc) {
+            return ScreenClassification(
+                state = InstagramScreenState.REELS,
+                dmButtonNodeIndex = explicitDmButtonIndex,
+                homeTabNodeIndex = homeTabIndex,
+                itemSignature = reelSignature
+            )
+        }
+
         val hasDmInboxHeuristic = !isBottomFeedOrExploreOrProfileSelected &&
             !hasMainFeedContainer &&
+            exploreFilterTabMatches < 2 &&
             (dmFolderTabMatches >= 2 || (hasMessagesHeader && hasNotesOrDirectSearch))
 
         if (hasDmInboxId || hasDmInboxHeuristic) {
@@ -331,11 +419,28 @@ object InstagramScreenClassifier {
             null
         }
 
+        val hasRecognizedNonDmSurface = resolvedDmIndex != null ||
+            homeTabIndex != null ||
+            hasMainFeedContainer ||
+            hasExploreContainer ||
+            hasKnownBlockedSurface ||
+            isBottomFeedOrExploreOrProfileSelected ||
+            exploreFilterTabMatches >= 2
+
+        if (!hasRecognizedNonDmSurface) {
+            return ScreenClassification(state = InstagramScreenState.TRANSIENT)
+        }
+
         return ScreenClassification(
             state = InstagramScreenState.OUTSIDE_DM,
             dmButtonNodeIndex = resolvedDmIndex,
             homeTabNodeIndex = homeTabIndex
         )
+    }
+
+    private fun containsSearchToken(value: String): Boolean {
+        if (value.isEmpty()) return false
+        return value.contains("search") || value.contains("rechercher") || value.contains("بحث")
     }
 
     private fun resolveClickableIndex(node: UiNode, byIndex: Map<Int, UiNode>): Int? {

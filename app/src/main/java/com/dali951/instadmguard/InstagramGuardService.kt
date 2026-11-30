@@ -164,12 +164,30 @@ class InstagramGuardService : AccessibilityService() {
             }
         }
 
+        if (event.maxScrollX > 0 && event.maxScrollY <= 0) {
+            return ScrollOrientation.HORIZONTAL
+        }
+
         val sourceId = (event.source?.viewIdResourceName ?: "").lowercase()
         val cls = (event.className?.toString() ?: "").lowercase()
-        val isHorizontalCarousel = sourceId.contains("carousel") ||
-            (cls.contains("viewpager") && !sourceId.contains("clips_viewer") && !sourceId.contains("reel"))
 
-        return if (isHorizontalCarousel) ScrollOrientation.HORIZONTAL else ScrollOrientation.VERTICAL
+        if (cls.contains("horizontalscrollview") ||
+            sourceId.contains("carousel") ||
+            (cls.contains("viewpager") && !sourceId.contains("clips_viewer") && !sourceId.contains("reel"))
+        ) {
+            return ScrollOrientation.HORIZONTAL
+        }
+
+        if (sourceId.contains("clips_viewer") ||
+            sourceId.contains("reel") ||
+            cls.contains("recyclerview") ||
+            cls.contains("listview") ||
+            (cls.contains("scrollview") && !cls.contains("horizontal"))
+        ) {
+            return ScrollOrientation.VERTICAL
+        }
+
+        return ScrollOrientation.NONE
     }
 
     override fun onInterrupt() {
