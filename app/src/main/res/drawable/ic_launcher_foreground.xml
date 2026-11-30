@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Outer shield outline -->
+    <path
+        android:fillColor="#10B981"
+        android:fillAlpha="0.16"
+        android:strokeColor="#10B981"
+        android:strokeWidth="3.2"
+        android:pathData="M54,24L78,34V53C78,69.5 67.8,81.4 54,86C40.2,81.4 30,69.5 30,53V34L54,24Z" />
+    <!-- Direct paper plane glyph inside shield -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M67,43L42,52.5L51.2,56.8L63.5,46.5L54.2,59.8L58.5,69L67,43Z" />
+</vector>

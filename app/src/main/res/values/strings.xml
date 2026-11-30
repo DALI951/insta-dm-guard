@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">InstaDM Guard</string>
+    <string name="accessibility_service_label">InstaDM Guard (Messages Only)</string>
+    <string name="accessibility_service_description">Monitors ONLY Instagram (com.instagram.android) to automatically open Direct Messages and block Reels and the Home feed. Never inspects any other app.</string>
+</resources>
