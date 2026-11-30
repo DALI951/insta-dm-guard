@@ -50,7 +50,6 @@ fun OnboardingScreen(
     onAcknowledgeRestrictedSettings: (Boolean) -> Unit,
     onOpenAppInfo: () -> Unit,
     onOpenAccessibility: () -> Unit,
-    onOpenOverlay: () -> Unit,
     onRequestBatteryUnrestricted: () -> Unit,
     onRequestNotifications: () -> Unit,
     onOpenUnknownSources: () -> Unit,
@@ -59,14 +58,19 @@ fun OnboardingScreen(
 ) {
     var igChannelsConfigured by remember { mutableStateOf(false) }
     val showRestrictedStep = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
-    val step1Done = !showRestrictedStep || restrictedSettingsAck || permissions.accessibilityEnabled
-    val step2Done = permissions.accessibilityEnabled
-    val step3Done = permissions.overlayGranted
-    val step4Done = permissions.batteryUnrestricted
-    val step5Done = permissions.notificationsGranted && permissions.canInstallUnknownApps
-    val step6Done = igChannelsConfigured
 
-    val completedSteps = listOf(step1Done, step2Done, step3Done, step4Done, step5Done, step6Done).count { it }
+    val stepStates = buildList {
+        if (showRestrictedStep) {
+            add(restrictedSettingsAck || permissions.accessibilityEnabled)
+        }
+        add(permissions.accessibilityEnabled)
+        add(permissions.batteryUnrestricted)
+        add(permissions.notificationsGranted && permissions.canInstallUnknownApps)
+        add(igChannelsConfigured)
+    }
+    val completedSteps = stepStates.count { it }
+    val totalSteps = stepStates.size
+    var stepCounter = 1
 
     Column(
         modifier = Modifier
@@ -100,7 +104,7 @@ fun OnboardingScreen(
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "$completedSteps of 6 steps ready • Scoped strictly to com.instagram.android",
+                        text = "$completedSteps of $totalSteps steps ready • Scoped strictly to com.instagram.android",
                         color = GuardColors.TextSecondary,
                         fontSize = 12.5.sp
                     )
@@ -110,55 +114,55 @@ fun OnboardingScreen(
             Spacer(modifier = Modifier.height(2.dp))
 
             if (showRestrictedStep) {
+                val done = restrictedSettingsAck || permissions.accessibilityEnabled
                 SetupStepCard(
-                    stepNumber = 1,
+                    stepNumber = stepCounter++,
                     title = "Unlock Restricted Settings (Android 13+)",
-                    badgeText = if (step1Done) "READY" else "DO FIRST",
-                    isDone = step1Done,
+                    badgeText = if (done) "READY" else "DO FIRST",
+                    isDone = done,
                     description = "For GitHub APKs, Android greys out Accessibility until unlocked once: open App Info → tap ⋮ (top-right) → tap 'Allow restricted settings'.",
                     primaryActionLabel = "Open App Info",
                     onPrimaryAction = onOpenAppInfo,
-                    secondaryActionLabel = if (step1Done) null else "Mark Unlocked",
-                    onSecondaryAction = if (step1Done) null else ({ onAcknowledgeRestrictedSettings(true) })
+                    secondaryActionLabel = if (done) null else "Mark Unlocked",
+                    onSecondaryAction = if (done) null else ({ onAcknowledgeRestrictedSettings(true) })
                 )
             }
 
             SetupStepCard(
-                stepNumber = 2,
+                stepNumber = stepCounter++,
                 title = "Enable Accessibility Service (Required)",
-                badgeText = if (step2Done) "ACTIVE" else "REQUIRED",
-                isDone = step2Done,
+                badgeText = if (permissions.accessibilityEnabled) "ACTIVE" else "REQUIRED",
+                isDone = permissions.accessibilityEnabled,
                 isRequired = true,
                 description = "Open Installed Apps / Downloaded Services and turn ON 'InstaDM Guard (Messages Only)'. Only Instagram is ever inspected.",
-                primaryActionLabel = if (step2Done) "Accessibility Enabled" else "Open Accessibility Settings",
+                primaryActionLabel = if (permissions.accessibilityEnabled) {
+                    "Accessibility Enabled"
+                } else {
+                    "Open Accessibility Settings"
+                },
                 onPrimaryAction = onOpenAccessibility
             )
 
             SetupStepCard(
-                stepNumber = 3,
-                title = "Pure-Black Transition Shield Overlay",
-                badgeText = if (step3Done) "GRANTED" else "RECOMMENDED",
-                isDone = step3Done,
-                description = "Grants 'Appear on top' (SYSTEM_ALERT_WINDOW) so a pure #000000 black shield hides Feed/Reels frames during the ~200ms jump into DMs.",
-                primaryActionLabel = if (step3Done) "Overlay Granted" else "Grant Overlay Permission",
-                onPrimaryAction = onOpenOverlay
-            )
-
-            SetupStepCard(
-                stepNumber = 4,
+                stepNumber = stepCounter++,
                 title = "Unrestricted Background Battery",
-                badgeText = if (step4Done) "UNRESTRICTED" else "RECOMMENDED",
-                isDone = step4Done,
+                badgeText = if (permissions.batteryUnrestricted) "UNRESTRICTED" else "RECOMMENDED",
+                isDone = permissions.batteryUnrestricted,
                 description = "Prevents Android / One UI battery optimization from putting InstagramGuardService to sleep in the background.",
-                primaryActionLabel = if (step4Done) "Battery Unrestricted" else "Allow Unrestricted Battery",
+                primaryActionLabel = if (permissions.batteryUnrestricted) {
+                    "Battery Unrestricted"
+                } else {
+                    "Allow Unrestricted Battery"
+                },
                 onPrimaryAction = onRequestBatteryUnrestricted
             )
 
+            val stepNotifUpdaterDone = permissions.notificationsGranted && permissions.canInstallUnknownApps
             SetupStepCard(
-                stepNumber = 5,
+                stepNumber = stepCounter++,
                 title = "Notifications & In-App GitHub Updates",
-                badgeText = if (step5Done) "READY" else "SETUP",
-                isDone = step5Done,
+                badgeText = if (stepNotifUpdaterDone) "READY" else "SETUP",
+                isDone = stepNotifUpdaterDone,
                 description = "Allows showing the live 5-minute pause countdown notification and installing signed APK updates directly from GitHub Releases.",
                 primaryActionLabel = if (!permissions.notificationsGranted) {
                     "Allow Notifications"
@@ -187,10 +191,10 @@ fun OnboardingScreen(
             )
 
             SetupStepCard(
-                stepNumber = 6,
+                stepNumber = stepCounter,
                 title = "Instagram DM-Only Notification Channels",
-                badgeText = if (step6Done) "CONFIGURED" else "OPTIONAL",
-                isDone = step6Done,
+                badgeText = if (igChannelsConfigured) "CONFIGURED" else "OPTIONAL",
+                isDone = igChannelsConfigured,
                 description = "In Instagram's system notifications, keep 'Instagram Direct' & 'Video Chats' ON, and disable Likes, Comments, Reels, and Live.",
                 primaryActionLabel = "Open Instagram Notifications",
                 onPrimaryAction = {
@@ -225,7 +229,7 @@ fun OnboardingScreen(
                     text = if (permissions.accessibilityEnabled) {
                         "Activate InstaDM Guard"
                     } else {
-                        "Enable Accessibility (Step 2) to Activate"
+                        "Enable Accessibility to Activate"
                     },
                     fontWeight = FontWeight.Bold,
                     fontSize = 15.sp

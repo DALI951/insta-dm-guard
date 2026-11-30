@@ -17,12 +17,10 @@ import kotlin.math.abs
 class InstagramGuardService : AccessibilityService() {
 
     private val decisionEngine = GuardDecisionEngine(cooldownMs = ACTION_COOLDOWN_MS)
-    private var shieldController: BlackShieldController? = null
 
     override fun onServiceConnected() {
         super.onServiceConnected()
         GuardPreferencesRepository.init(applicationContext)
-        shieldController = BlackShieldController(this)
         isServiceConnectedLive = true
     }
 
@@ -31,16 +29,12 @@ class InstagramGuardService : AccessibilityService() {
         GuardPreferencesRepository.init(applicationContext)
 
         val pkg = event.packageName?.toString() ?: return
-        if (pkg != INSTAGRAM_PACKAGE) {
-            shieldController?.hideImmediate()
-            return
-        }
+        if (pkg != INSTAGRAM_PACKAGE) return
 
         val now = System.currentTimeMillis()
         val settings = GuardPreferencesRepository.currentSnapshot
         if (!settings.isProtectionActiveAt(now)) {
             decisionEngine.resetSession()
-            shieldController?.hideImmediate()
             return
         }
 
@@ -77,20 +71,10 @@ class InstagramGuardService : AccessibilityService() {
         )
 
         when (action) {
-            GuardAction.AllowAndHideShield -> {
-                shieldController?.hideImmediate()
-            }
-
-            GuardAction.HoldShieldCooldown -> {
-                if (settings.visualShieldEnabled) {
-                    shieldController?.show(refreshTimeout = false)
-                }
-            }
+            GuardAction.Allow,
+            GuardAction.WaitCooldown -> Unit
 
             is GuardAction.ClickNode -> {
-                if (action.showShield) {
-                    shieldController?.show(refreshTimeout = true)
-                }
                 rawNodes.getOrNull(action.nodeIndex)?.performAction(AccessibilityNodeInfo.ACTION_CLICK)
                 if (action.countAsBlock) {
                     GuardPreferencesRepository.incrementBlockedCount(applicationContext)
@@ -98,9 +82,6 @@ class InstagramGuardService : AccessibilityService() {
             }
 
             is GuardAction.NavigateBack -> {
-                if (action.showShield) {
-                    shieldController?.show(refreshTimeout = true)
-                }
                 performGlobalAction(GLOBAL_ACTION_BACK)
                 if (action.countAsBlock) {
                     GuardPreferencesRepository.incrementBlockedCount(applicationContext)
@@ -194,21 +175,17 @@ class InstagramGuardService : AccessibilityService() {
     }
 
     override fun onInterrupt() {
-        shieldController?.hideImmediate()
         decisionEngine.resetSession()
     }
 
     override fun onUnbind(intent: Intent?): Boolean {
         isServiceConnectedLive = false
-        shieldController?.hideImmediate()
         decisionEngine.resetSession()
         return super.onUnbind(intent)
     }
 
     override fun onDestroy() {
         isServiceConnectedLive = false
-        shieldController?.hideImmediate()
-        shieldController = null
         decisionEngine.resetSession()
         super.onDestroy()
     }

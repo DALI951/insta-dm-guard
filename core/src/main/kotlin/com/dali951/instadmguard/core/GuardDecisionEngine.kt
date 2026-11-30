@@ -7,14 +7,13 @@ enum class ScrollOrientation {
 }
 
 sealed interface GuardAction {
-    data object AllowAndHideShield : GuardAction
-    data object HoldShieldCooldown : GuardAction
+    data object Allow : GuardAction
+    data object WaitCooldown : GuardAction
     data class ClickNode(
         val nodeIndex: Int,
-        val showShield: Boolean,
         val countAsBlock: Boolean = false
     ) : GuardAction
-    data class NavigateBack(val showShield: Boolean, val countAsBlock: Boolean) : GuardAction
+    data class NavigateBack(val countAsBlock: Boolean) : GuardAction
 }
 
 class GuardDecisionEngine(
@@ -45,12 +44,12 @@ class GuardDecisionEngine(
     ): GuardAction {
         if (!settings.isProtectionActiveAt(nowMs)) {
             resetSession()
-            return GuardAction.AllowAndHideShield
+            return GuardAction.Allow
         }
 
         return when (classification.state) {
             InstagramScreenState.TRANSIENT -> {
-                GuardAction.AllowAndHideShield
+                GuardAction.Allow
             }
 
             InstagramScreenState.DM_INBOX,
@@ -60,34 +59,28 @@ class GuardDecisionEngine(
                 lastSafeStateMs = nowMs
                 activeSingleMediaSignature = null
                 singleMediaBlocked = false
-                GuardAction.AllowAndHideShield
+                GuardAction.Allow
             }
 
             InstagramScreenState.REELS,
             InstagramScreenState.SINGLE_POST -> {
                 if (shouldAllowSingleDmMedia(classification, settings, nowMs, isScrollEvent, scrollOrientation)) {
-                    GuardAction.AllowAndHideShield
+                    GuardAction.Allow
                 } else {
                     val enteredFromDmThread = lastSafeState == InstagramScreenState.DM_THREAD
                     lastSafeState = null
                     activeSingleMediaSignature = null
                     if (isCoolingDown(nowMs)) {
-                        GuardAction.HoldShieldCooldown
+                        GuardAction.WaitCooldown
                     } else {
                         lastActionMs = nowMs
-                        // If bottom-middle Messages tab is visible on the Reels tab (and we didn't open a modal from DM_THREAD),
-                        // jump straight to Messages tab in one tap instead of pressing Back!
                         if (!enteredFromDmThread && classification.dmButtonNodeIndex != null) {
                             GuardAction.ClickNode(
                                 nodeIndex = classification.dmButtonNodeIndex,
-                                showShield = settings.visualShieldEnabled,
                                 countAsBlock = true
                             )
                         } else {
-                            GuardAction.NavigateBack(
-                                showShield = settings.visualShieldEnabled,
-                                countAsBlock = true
-                            )
+                            GuardAction.NavigateBack(countAsBlock = true)
                         }
                     }
                 }
@@ -99,22 +92,17 @@ class GuardDecisionEngine(
                 singleMediaBlocked = false
 
                 if (isCoolingDown(nowMs)) {
-                    GuardAction.HoldShieldCooldown
+                    GuardAction.WaitCooldown
                 } else {
                     lastActionMs = nowMs
                     when {
                         classification.dmButtonNodeIndex != null -> GuardAction.ClickNode(
-                            nodeIndex = classification.dmButtonNodeIndex,
-                            showShield = settings.visualShieldEnabled
+                            nodeIndex = classification.dmButtonNodeIndex
                         )
                         classification.homeTabNodeIndex != null -> GuardAction.ClickNode(
-                            nodeIndex = classification.homeTabNodeIndex,
-                            showShield = settings.visualShieldEnabled
+                            nodeIndex = classification.homeTabNodeIndex
                         )
-                        else -> GuardAction.NavigateBack(
-                            showShield = settings.visualShieldEnabled,
-                            countAsBlock = true
-                        )
+                        else -> GuardAction.NavigateBack(countAsBlock = true)
                     }
                 }
             }

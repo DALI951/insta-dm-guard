@@ -98,7 +98,6 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                // 1-second live ticker for pause countdown auto-resume & live permission status
                 LaunchedEffect(Unit) {
                     triggerReleaseCheck(isManual = false)
                     while (true) {
@@ -124,7 +123,6 @@ class MainActivity : ComponentActivity() {
                         },
                         onOpenAppInfo = { PermissionHelper.openAppDetailsSettings(this) },
                         onOpenAccessibility = { PermissionHelper.openAccessibilitySettings(this) },
-                        onOpenOverlay = { PermissionHelper.openOverlayPermissionSettings(this) },
                         onRequestBatteryUnrestricted = { PermissionHelper.requestIgnoreBatteryOptimizations(this) },
                         onRequestNotifications = {
                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -151,7 +149,6 @@ class MainActivity : ComponentActivity() {
                         onOpenSetupWizard = { forceShowSetupWizard = true },
                         onLaunchInstagram = { PermissionHelper.launchInstagram(this) },
                         onOpenAccessibilitySettings = { PermissionHelper.openAccessibilitySettings(this) },
-                        onOpenOverlaySettings = { PermissionHelper.openOverlayPermissionSettings(this) },
                         onRequestBatteryUnrestricted = { PermissionHelper.requestIgnoreBatteryOptimizations(this) },
                         onOpenUnknownSources = { PermissionHelper.openInstallUnknownAppsSettings(this) },
                         onSetMasterEnabled = { enabled ->
@@ -168,7 +165,6 @@ class MainActivity : ComponentActivity() {
                             PauseTimerService.resumeNow(this)
                             nowEpochMs = System.currentTimeMillis()
                         },
-                        onSetVisualShield = { GuardPreferencesRepository.setVisualShieldEnabled(this, it) },
                         onSetAllowSingleDmMedia = { GuardPreferencesRepository.setAllowSingleDmMedia(this, it) },
                         onSetImpulseFriction = { GuardPreferencesRepository.setImpulseFrictionEnabled(this, it) },
                         onOpenInstagramNotifications = { PermissionHelper.openInstagramNotificationSettings(this) },

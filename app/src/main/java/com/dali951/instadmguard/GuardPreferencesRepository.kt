@@ -30,7 +30,6 @@ object GuardPreferencesRepository {
 
     private val KEY_MASTER_ENABLED = booleanPreferencesKey("master_enabled")
     private val KEY_PAUSE_UNTIL_MS = longPreferencesKey("pause_until_epoch_ms")
-    private val KEY_VISUAL_SHIELD = booleanPreferencesKey("visual_shield_enabled")
     private val KEY_ALLOW_SINGLE_DM_MEDIA = booleanPreferencesKey("allow_single_dm_media")
     private val KEY_IMPULSE_FRICTION = booleanPreferencesKey("impulse_friction_enabled")
     private val KEY_ONBOARDING_COMPLETED = booleanPreferencesKey("onboarding_completed")
@@ -58,8 +57,6 @@ object GuardPreferencesRepository {
             if (initialized) return
             val appCtx = context.applicationContext
 
-            // Synchronously seed initial snapshot once per process so cold-started Services/Receivers
-            // never evaluate stale defaults before disk I/O completes.
             val initialPrefs = runBlocking {
                 appCtx.guardDataStore.data
                     .catch { e ->
@@ -86,7 +83,6 @@ object GuardPreferencesRepository {
         val updated = GuardSettings(
             masterEnabled = prefs[KEY_MASTER_ENABLED] ?: true,
             pauseUntilEpochMs = prefs[KEY_PAUSE_UNTIL_MS] ?: 0L,
-            visualShieldEnabled = prefs[KEY_VISUAL_SHIELD] ?: true,
             allowSingleDmMedia = prefs[KEY_ALLOW_SINGLE_DM_MEDIA] ?: false,
             impulseFrictionEnabled = prefs[KEY_IMPULSE_FRICTION] ?: false,
             onboardingCompleted = prefs[KEY_ONBOARDING_COMPLETED] ?: false,
@@ -119,16 +115,6 @@ object GuardPreferencesRepository {
         scope.launch {
             context.applicationContext.guardDataStore.edit { prefs ->
                 prefs[KEY_PAUSE_UNTIL_MS] = pauseUntilEpochMs
-            }
-        }
-    }
-
-    fun setVisualShieldEnabled(context: Context, enabled: Boolean) {
-        init(context)
-        applyImmediate(currentSnapshot.copy(visualShieldEnabled = enabled))
-        scope.launch {
-            context.applicationContext.guardDataStore.edit { prefs ->
-                prefs[KEY_VISUAL_SHIELD] = enabled
             }
         }
     }

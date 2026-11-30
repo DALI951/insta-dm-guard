@@ -15,7 +15,6 @@ import androidx.core.content.ContextCompat
 
 data class SystemPermissionsStatus(
     val accessibilityEnabled: Boolean = false,
-    val overlayGranted: Boolean = false,
     val batteryUnrestricted: Boolean = false,
     val notificationsGranted: Boolean = true,
     val canInstallUnknownApps: Boolean = false,
@@ -27,7 +26,6 @@ object PermissionHelper {
     fun queryStatus(context: Context): SystemPermissionsStatus {
         return SystemPermissionsStatus(
             accessibilityEnabled = isAccessibilityServiceEnabled(context),
-            overlayGranted = Settings.canDrawOverlays(context),
             batteryUnrestricted = isIgnoringBatteryOptimizations(context),
             notificationsGranted = hasNotificationPermission(context),
             canInstallUnknownApps = canInstallPackages(context),
@@ -101,16 +99,6 @@ object PermissionHelper {
 
     fun openAccessibilitySettings(context: Context) {
         launchSafe(context, Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-    }
-
-    fun openOverlayPermissionSettings(context: Context) {
-        launchSafe(
-            context,
-            Intent(
-                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                Uri.parse("package:${context.packageName}")
-            )
-        )
     }
 
     fun requestIgnoreBatteryOptimizations(context: Context) {

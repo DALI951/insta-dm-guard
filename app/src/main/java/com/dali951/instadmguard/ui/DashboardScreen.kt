@@ -49,12 +49,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.dali951.instadmguard.PauseTimerService
 import com.dali951.instadmguard.ReleaseUpdateInfo
 import com.dali951.instadmguard.SystemPermissionsStatus
 import com.dali951.instadmguard.core.GuardSettings
+import java.util.Locale
 
 @Composable
 fun DashboardScreen(
@@ -69,13 +71,11 @@ fun DashboardScreen(
     onOpenSetupWizard: () -> Unit,
     onLaunchInstagram: () -> Unit,
     onOpenAccessibilitySettings: () -> Unit,
-    onOpenOverlaySettings: () -> Unit,
     onRequestBatteryUnrestricted: () -> Unit,
     onOpenUnknownSources: () -> Unit,
     onSetMasterEnabled: (Boolean) -> Unit,
     onStartFiveMinutePause: () -> Unit,
     onResumePauseNow: () -> Unit,
-    onSetVisualShield: (Boolean) -> Unit,
     onSetAllowSingleDmMedia: (Boolean) -> Unit,
     onSetImpulseFriction: (Boolean) -> Unit,
     onOpenInstagramNotifications: () -> Unit,
@@ -215,19 +215,13 @@ fun DashboardScreen(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 HealthChip(
-                    label = if (permissions.overlayGranted) "Shield: Ready" else "Shield: Fallback",
-                    ok = permissions.overlayGranted,
-                    onClick = onOpenOverlaySettings,
-                    modifier = Modifier.weight(1f)
-                )
-                HealthChip(
-                    label = if (permissions.batteryUnrestricted) "Battery: OK" else "Battery: Optimize",
+                    label = if (permissions.batteryUnrestricted) "Battery: Unrestricted" else "Battery: Optimize",
                     ok = permissions.batteryUnrestricted,
                     onClick = onRequestBatteryUnrestricted,
                     modifier = Modifier.weight(1f)
                 )
                 HealthChip(
-                    label = if (permissions.canInstallUnknownApps) "Updater: OK" else "Updater: Locked",
+                    label = if (permissions.canInstallUnknownApps) "Updater: Ready" else "Updater: Locked",
                     ok = permissions.canInstallUnknownApps,
                     onClick = onOpenUnknownSources,
                     modifier = Modifier.weight(1f)
@@ -346,7 +340,7 @@ fun DashboardScreen(
                         )
                     }
                     Text(
-                        text = String.format("%02d:%02d", mins, secs),
+                        text = String.format(Locale.US, "%02d:%02d", mins, secs),
                         color = GuardColors.Amber,
                         fontFamily = FontFamily.Monospace,
                         fontWeight = FontWeight.Bold,
@@ -404,15 +398,6 @@ fun DashboardScreen(
                 fontWeight = FontWeight.SemiBold
             )
             Spacer(modifier = Modifier.height(10.dp))
-
-            RuleToggleRow(
-                title = "Pure-Black Transition Shield",
-                subtitle = "Flash #000000 black overlay during ~200ms Feed → DM auto-jumps so zero feed frames appear.",
-                checked = settings.visualShieldEnabled,
-                onCheckedChange = onSetVisualShield
-            )
-
-            HorizontalDivider(color = GuardColors.CardBorder, modifier = Modifier.padding(vertical = 10.dp))
 
             RuleToggleRow(
                 title = "Allow Single DM-Shared Reel/Post",
@@ -622,14 +607,15 @@ private fun HealthChip(
             contentAlignment = Alignment.Center,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 6.dp, vertical = 6.dp)
+                .padding(horizontal = 8.dp, vertical = 6.dp)
         ) {
             Text(
                 text = label,
                 color = tint,
-                fontSize = 10.5.sp,
+                fontSize = 11.sp,
                 fontWeight = FontWeight.SemiBold,
-                maxLines = 1
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }
