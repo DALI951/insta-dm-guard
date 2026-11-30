@@ -92,6 +92,9 @@ class InstagramGuardService : AccessibilityService() {
                     shieldController?.show(refreshTimeout = true)
                 }
                 rawNodes.getOrNull(action.nodeIndex)?.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                if (action.countAsBlock) {
+                    GuardPreferencesRepository.incrementBlockedCount(applicationContext)
+                }
             }
 
             is GuardAction.NavigateBack -> {

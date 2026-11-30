@@ -212,4 +212,20 @@ class GuardDecisionEngineTest {
             engine.evaluate(sharedReel, settings, nowMs = 46_150L)
         )
     }
+
+    @Test
+    fun clicksBottomMiddleMessagesTabDirectlyWhenReelsTabIsSelected() {
+        val engine = GuardDecisionEngine(cooldownMs = 400L)
+        val settings = GuardSettings(masterEnabled = true, visualShieldEnabled = true, allowSingleDmMedia = false)
+
+        val reelsTabWithBottomDmButton = ScreenClassification(
+            state = InstagramScreenState.REELS,
+            dmButtonNodeIndex = 5,
+            itemSignature = "reel by @random"
+        )
+        assertEquals(
+            GuardAction.ClickNode(nodeIndex = 5, showShield = true, countAsBlock = true),
+            engine.evaluate(reelsTabWithBottomDmButton, settings, nowMs = 1_000L)
+        )
+    }
 }

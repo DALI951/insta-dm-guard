@@ -119,27 +119,71 @@ class InstagramScreenClassifierTest {
     }
 
     @Test
-    fun detectsHomeFeedAndFindsClickableParentOfTopRightDmIcon() {
-        val homeFeedWithParentClickable = listOf(
+    fun detectsHomeFeedAndIgnoresTopRightExternalMessengerForBottomMiddleMessagesTab() {
+        // Exact 2025/2026 Instagram layout: Top-right has external "Messenger" launcher,
+        // while internal Instagram Messages sits in the bottom bar in the middle (Tab 3 of 5).
+        val modernHomeFeed = listOf(
             UiNode(index = 0, parentIndex = null, viewId = "com.instagram.android:id/main_feed_container"),
-            UiNode(index = 1, parentIndex = 0, isClickable = true, bounds = NodeBounds(940, 80, 1060, 200)),
-            UiNode(index = 2, parentIndex = 1, contentDesc = "3 unread messages", isClickable = false),
-            UiNode(index = 3, parentIndex = 0, contentDesc = "Home", isSelected = true, isClickable = true)
+            UiNode(index = 1, parentIndex = 0, contentDesc = "Notifications", isClickable = true, bounds = NodeBounds(810, 80, 920, 190)),
+            UiNode(index = 2, parentIndex = 0, contentDesc = "Messenger", isClickable = true, bounds = NodeBounds(940, 80, 1060, 190)),
+            // 5-tab bottom bar (y = 2220..2400 on 1080x2400)
+            UiNode(index = 3, parentIndex = 0, contentDesc = "Home", isSelected = true, isClickable = true, bounds = NodeBounds(0, 2220, 216, 2400)),
+            UiNode(index = 4, parentIndex = 0, contentDesc = "Reels", isClickable = true, bounds = NodeBounds(216, 2220, 432, 2400)),
+            UiNode(index = 5, parentIndex = 0, isClickable = true, bounds = NodeBounds(432, 2220, 648, 2400)),
+            UiNode(index = 6, parentIndex = 5, contentDesc = "Messages, 2 unread", isClickable = false, bounds = NodeBounds(480, 2250, 600, 2370)),
+            UiNode(index = 7, parentIndex = 0, contentDesc = "Search and explore", isClickable = true, bounds = NodeBounds(648, 2220, 864, 2400)),
+            UiNode(index = 8, parentIndex = 0, contentDesc = "Profile", isClickable = true, bounds = NodeBounds(864, 2220, 1080, 2400))
         )
-        val result = InstagramScreenClassifier.classify(homeFeedWithParentClickable, screenWidth = 1080, screenHeight = 2400)
+        val result = InstagramScreenClassifier.classify(modernHomeFeed, screenWidth = 1080, screenHeight = 2400)
         assertEquals(InstagramScreenState.OUTSIDE_DM, result.state)
-        assertEquals(1, result.dmButtonNodeIndex)
+        assertEquals(5, result.dmButtonNodeIndex)
 
-        // Litho stripped viewId & contentDesc: geometry fallback picks rightmost top-bar clickable button
-        val lithoStrippedFeed = listOf(
+        // Litho stripped labels on bottom bar: geometry picks the middle bottom tab (index 5) and NEVER top-right (index 2)!
+        val lithoStrippedModernFeed = listOf(
             UiNode(index = 0, parentIndex = null, viewId = "com.instagram.android:id/feed_view_pager"),
-            UiNode(index = 1, parentIndex = 0, isClickable = true, bounds = NodeBounds(800, 90, 910, 190)), // Notifications heart
-            UiNode(index = 2, parentIndex = 0, isClickable = true, bounds = NodeBounds(940, 90, 1055, 190)), // Top-right DM icon
-            UiNode(index = 3, parentIndex = 0, contentDesc = "Home", isSelected = true, isClickable = true, bounds = NodeBounds(0, 2240, 216, 2400))
+            UiNode(index = 1, parentIndex = 0, isClickable = true, bounds = NodeBounds(800, 90, 910, 190)),
+            UiNode(index = 2, parentIndex = 0, isClickable = true, bounds = NodeBounds(940, 90, 1055, 190)),
+            UiNode(index = 3, parentIndex = 0, contentDesc = "Home", isSelected = true, isClickable = true, bounds = NodeBounds(0, 2220, 216, 2400)),
+            UiNode(index = 4, parentIndex = 0, isClickable = true, bounds = NodeBounds(216, 2220, 432, 2400)),
+            UiNode(index = 5, parentIndex = 0, isClickable = true, bounds = NodeBounds(432, 2220, 648, 2400)),
+            UiNode(index = 6, parentIndex = 0, isClickable = true, bounds = NodeBounds(648, 2220, 864, 2400)),
+            UiNode(index = 7, parentIndex = 0, isClickable = true, bounds = NodeBounds(864, 2220, 1080, 2400))
         )
-        val geoResult = InstagramScreenClassifier.classify(lithoStrippedFeed, screenWidth = 1080, screenHeight = 2400)
+        val geoResult = InstagramScreenClassifier.classify(lithoStrippedModernFeed, screenWidth = 1080, screenHeight = 2400)
         assertEquals(InstagramScreenState.OUTSIDE_DM, geoResult.state)
-        assertEquals(2, geoResult.dmButtonNodeIndex)
+        assertEquals(5, geoResult.dmButtonNodeIndex)
+    }
+
+    @Test
+    fun classifiesSelectedBottomMiddleMessagesTabAsDmInboxEvenWithTopRightMessengerIcon() {
+        val selectedMessagesTabInbox = listOf(
+            UiNode(index = 0, parentIndex = null, text = "dali951"),
+            UiNode(index = 1, parentIndex = 0, contentDesc = "Messenger", isClickable = true, bounds = NodeBounds(940, 80, 1060, 190)),
+            UiNode(index = 2, parentIndex = 0, text = "Ask Meta AI or search", isClickable = true),
+            UiNode(index = 3, parentIndex = 0, contentDesc = "Home", isClickable = true, bounds = NodeBounds(0, 2220, 216, 2400)),
+            UiNode(index = 4, parentIndex = 0, contentDesc = "Reels", isClickable = true, bounds = NodeBounds(216, 2220, 432, 2400)),
+            UiNode(index = 5, parentIndex = 0, contentDesc = "Messages", isSelected = true, isClickable = true, bounds = NodeBounds(432, 2220, 648, 2400)),
+            UiNode(index = 6, parentIndex = 0, contentDesc = "Search and explore", isClickable = true, bounds = NodeBounds(648, 2220, 864, 2400)),
+            UiNode(index = 7, parentIndex = 0, contentDesc = "Profile", isClickable = true, bounds = NodeBounds(864, 2220, 1080, 2400))
+        )
+        assertEquals(
+            InstagramScreenState.DM_INBOX,
+            InstagramScreenClassifier.classify(selectedMessagesTabInbox, screenWidth = 1080, screenHeight = 2400).state
+        )
+
+        // Scrolled personal DM inbox where Notes/Search scrolled off-screen and Litho omitted isSelected,
+        // leaving username + "New message" header + bottom bar
+        val scrolledPersonalInbox = listOf(
+            UiNode(index = 0, parentIndex = null, text = "dali951"),
+            UiNode(index = 1, parentIndex = 0, contentDesc = "New message", isClickable = true),
+            UiNode(index = 2, parentIndex = 0, contentDesc = "Home", isClickable = true, bounds = NodeBounds(0, 2220, 216, 2400)),
+            UiNode(index = 3, parentIndex = 0, contentDesc = "Reels", isClickable = true, bounds = NodeBounds(216, 2220, 432, 2400)),
+            UiNode(index = 4, parentIndex = 0, contentDesc = "Messages", isClickable = true, bounds = NodeBounds(432, 2220, 648, 2400))
+        )
+        assertEquals(
+            InstagramScreenState.DM_INBOX,
+            InstagramScreenClassifier.classify(scrolledPersonalInbox, screenWidth = 1080, screenHeight = 2400).state
+        )
     }
 
     @Test

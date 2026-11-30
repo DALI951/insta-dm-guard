@@ -2,6 +2,25 @@ package com.dali951.instadmguard.core
 
 object InstagramScreenClassifier {
 
+    private val EXTERNAL_APP_TOKENS = listOf(
+        "messenger",
+        "facebook",
+        "threads",
+        "whatsapp",
+        "barcelona",
+        "orca"
+    )
+
+    private val CREATE_POST_TOKENS = listOf(
+        "creation_tab",
+        "create",
+        "new post",
+        "créer",
+        "nouvelle publication",
+        "إنشاء",
+        "منشور جديد"
+    )
+
     private val DM_AUX_ID_TOKENS = listOf(
         "ig_call",
         "call_controls",
@@ -109,7 +128,8 @@ object InstagramScreenClassifier {
         "direct_inbox",
         "thread_list",
         "row_inbox",
-        "inbox_refreshable"
+        "inbox_refreshable",
+        "action_bar_new_message"
     )
 
     private val DM_FOLDER_TABS = setOf(
@@ -130,13 +150,19 @@ object InstagramScreenClassifier {
         "الرسائل"
     )
 
-    private val DM_BUTTON_EXACT_DESC = setOf(
-        "direct",
-        "messenger",
+    private val NEW_MESSAGE_TOKENS = listOf(
+        "new message",
+        "nouveau message",
+        "رسالة جديدة"
+    )
+
+    private val INTERNAL_DM_LABEL_PREFIXES = listOf(
         "messages",
+        "direct",
         "messagerie",
         "الرسائل",
-        "مراسلة"
+        "مراسلة",
+        "inbox"
     )
 
     private val DM_UNREAD_SUBSTRINGS = listOf(
@@ -196,7 +222,12 @@ object InstagramScreenClassifier {
             return ScreenClassification(InstagramScreenState.TRANSIENT)
         }
 
+        val effectiveWidth = maxOf(screenWidth, nodes.maxOfOrNull { it.bounds.right } ?: screenWidth)
+        val effectiveHeight = maxOf(screenHeight, nodes.maxOfOrNull { it.bounds.bottom } ?: screenHeight)
+        val bottomBarMinTop = if (effectiveHeight > 0) (effectiveHeight * 0.78).toInt() else Int.MAX_VALUE
+
         val byIndex = nodes.associateBy { it.index }
+        val childrenByParent = nodes.groupBy { it.parentIndex }
 
         var hasDmAux = false
         var hasCallAccept = false
@@ -210,13 +241,15 @@ object InstagramScreenClassifier {
         var hasDmInboxId = false
         var dmFolderTabMatches = 0
         var hasMessagesHeader = false
+        var hasRequestsTab = false
+        var hasNewMessageAction = false
         var hasNotesOrDirectSearch = false
+        var isBottomDmTabSelected = false
 
         var hasMainFeedContainer = false
         var hasExploreContainer = false
         var hasKnownBlockedSurface = false
         var isBottomFeedOrExploreOrProfileSelected = false
-        var isHomeSelected = false
 
         var hasSearchEditField = false
         var hasFocusedSearchInput = false
@@ -226,7 +259,8 @@ object InstagramScreenClassifier {
         var hasSinglePostNode = false
         var singlePostAuthor: String? = null
 
-        var explicitDmButtonIndex: Int? = null
+        var bottomExplicitDmIndex: Int? = null
+        var topExplicitDmIndex: Int? = null
         var homeTabIndex: Int? = null
 
         for (node in nodes) {
@@ -235,18 +269,18 @@ object InstagramScreenClassifier {
             val desc = node.contentDesc.trim().lowercase()
             val hint = node.hintText.trim().lowercase()
             val cls = node.className.lowercase()
+            val inBottomBar = isNodeInBottomBar(node, byIndex, bottomBarMinTop)
 
             // Track bottom bar selection & Home tab bridge
-            if (id.contains("feed_tab") || desc in HOME_TAB_LABELS || (text in HOME_TAB_LABELS && id.contains("tab"))) {
+            if (id.contains("feed_tab") || desc in HOME_TAB_LABELS || (text in HOME_TAB_LABELS && (inBottomBar || id.contains("tab")))) {
                 if (homeTabIndex == null) {
                     homeTabIndex = resolveClickableIndex(node, byIndex)
                 }
-                if (node.isSelected) {
-                    isHomeSelected = true
+                if (isNodeOrHierarchySelected(node, byIndex, childrenByParent)) {
                     isBottomFeedOrExploreOrProfileSelected = true
                 }
             }
-            if (node.isSelected && (desc in EXPLORE_TAB_LABELS || desc in PROFILE_TAB_LABELS)) {
+            if ((desc in EXPLORE_TAB_LABELS || desc in PROFILE_TAB_LABELS) && isNodeOrHierarchySelected(node, byIndex, childrenByParent)) {
                 isBottomFeedOrExploreOrProfileSelected = true
             }
 
@@ -260,7 +294,7 @@ object InstagramScreenClassifier {
                 hasKnownBlockedSurface = true
             }
 
-            // 1. DM_AUXILIARY checks (calls, incoming calls, camera, expiring media, thread details, IAB)
+            // 1. DM_AUXILIARY checks
             if (DM_AUX_ID_TOKENS.any { id.contains(it) }) {
                 hasDmAux = true
             }
@@ -288,8 +322,8 @@ object InstagramScreenClassifier {
                 exploreFilterTabMatches++
             }
 
-            // 2. REELS checks (split strong container/tab signals vs TalkBack "Reel by ..." description)
-            if (node.isSelected && (desc in REELS_TAB_LABELS || text in REELS_TAB_LABELS)) {
+            // 2. REELS checks
+            if ((desc in REELS_TAB_LABELS || text in REELS_TAB_LABELS) && isNodeOrHierarchySelected(node, byIndex, childrenByParent)) {
                 hasStrongReels = true
             }
             if (REELS_ID_TOKENS.any { id.contains(it) }) {
@@ -319,11 +353,19 @@ object InstagramScreenClassifier {
             }
             if (text in DM_FOLDER_TABS || desc in DM_FOLDER_TABS) {
                 dmFolderTabMatches++
+                if (text == "requests" || desc == "requests" || text == "demandes" || text == "الطلبات") {
+                    hasRequestsTab = true
+                }
             }
-            if (text in MESSAGES_HEADERS || desc in MESSAGES_HEADERS) {
+            if (!inBottomBar && (text in MESSAGES_HEADERS || desc in MESSAGES_HEADERS)) {
                 hasMessagesHeader = true
             }
-            if (text == "notes" || desc == "notes" || containsSearchToken(hint) || containsSearchToken(text)) {
+            if (NEW_MESSAGE_TOKENS.any { desc.contains(it) || text.contains(it) }) {
+                hasNewMessageAction = true
+            }
+            if (text == "notes" || desc == "notes" || text.contains("your note") || desc.contains("your note") ||
+                containsSearchToken(hint) || containsSearchToken(text) || containsSearchToken(desc)
+            ) {
                 hasNotesOrDirectSearch = true
             }
 
@@ -335,15 +377,46 @@ object InstagramScreenClassifier {
                 singlePostAuthor = text
             }
 
-            // 6. Top-bar DM button detection
-            if (explicitDmButtonIndex == null) {
-                val matchesDmId = id.contains("action_bar_inbox_button") || id.contains("direct_tab") || id.contains("inbox_button")
-                val matchesDmDesc = desc in DM_BUTTON_EXACT_DESC || DM_UNREAD_SUBSTRINGS.any { desc.contains(it) }
-                if (matchesDmId || matchesDmDesc) {
-                    explicitDmButtonIndex = resolveClickableIndex(node, byIndex)
+            // 6. Internal Instagram Messages button detection (NEVER external Messenger/Facebook/Threads!)
+            if (!isExternalAppNodeOrTree(node, byIndex, childrenByParent)) {
+                val isDirectTabId = id.contains("direct_tab")
+                val isInternalDmDesc = matchesInternalDmLabel(desc) || (inBottomBar && matchesInternalDmLabel(text))
+
+                if (isDirectTabId || (inBottomBar && isInternalDmDesc)) {
+                    val clickableIdx = resolveClickableIndex(node, byIndex)
+                    if (clickableIdx != null && bottomExplicitDmIndex == null) {
+                        bottomExplicitDmIndex = clickableIdx
+                    }
+                    if (isNodeOrHierarchySelected(node, byIndex, childrenByParent)) {
+                        isBottomDmTabSelected = true
+                    }
+                } else if (topExplicitDmIndex == null) {
+                    // Legacy internal top-bar Direct button (strictly excluding "messenger" cross-app icons)
+                    val isLegacyInboxId = id.contains("action_bar_inbox_button") || id.contains("direct_inbox_button")
+                    val isStrictDirectDesc = desc == "direct" || desc.startsWith("direct,") ||
+                        DM_UNREAD_SUBSTRINGS.any { desc.contains(it) }
+                    if (isLegacyInboxId || isStrictDirectDesc) {
+                        topExplicitDmIndex = resolveClickableIndex(node, byIndex)
+                    }
                 }
             }
         }
+
+        // Bottom-middle 5-tab geometry fallback (when Litho strips labels on the bottom navigation bar)
+        val bottomMiddleTab = findBottomMiddleMessagesTab(
+            nodes = nodes,
+            byIndex = byIndex,
+            childrenByParent = childrenByParent,
+            effectiveWidth = effectiveWidth,
+            bottomBarMinTop = bottomBarMinTop
+        )
+        if (bottomMiddleTab != null && isNodeOrHierarchySelected(bottomMiddleTab, byIndex, childrenByParent)) {
+            isBottomDmTabSelected = true
+        }
+
+        val resolvedDmIndex = bottomExplicitDmIndex
+            ?: bottomMiddleTab?.index
+            ?: topExplicitDmIndex
 
         if (hasCallAccept && hasCallDecline) {
             hasDmAux = true
@@ -365,7 +438,7 @@ object InstagramScreenClassifier {
         if (hasStrongReels) {
             return ScreenClassification(
                 state = InstagramScreenState.REELS,
-                dmButtonNodeIndex = explicitDmButtonIndex,
+                dmButtonNodeIndex = resolvedDmIndex,
                 homeTabNodeIndex = homeTabIndex,
                 itemSignature = reelSignature
             )
@@ -378,7 +451,7 @@ object InstagramScreenClassifier {
         if (hasReelByDesc) {
             return ScreenClassification(
                 state = InstagramScreenState.REELS,
-                dmButtonNodeIndex = explicitDmButtonIndex,
+                dmButtonNodeIndex = resolvedDmIndex,
                 homeTabNodeIndex = homeTabIndex,
                 itemSignature = reelSignature
             )
@@ -386,8 +459,12 @@ object InstagramScreenClassifier {
 
         val hasDmInboxHeuristic = !isBottomFeedOrExploreOrProfileSelected &&
             !hasMainFeedContainer &&
+            !hasExploreContainer &&
             exploreFilterTabMatches < 2 &&
-            (dmFolderTabMatches >= 2 || (hasMessagesHeader && hasNotesOrDirectSearch))
+            (isBottomDmTabSelected ||
+                dmFolderTabMatches >= 2 ||
+                hasNewMessageAction ||
+                (hasMessagesHeader && (hasNotesOrDirectSearch || hasRequestsTab)))
 
         if (hasDmInboxId || hasDmInboxHeuristic) {
             return ScreenClassification(state = InstagramScreenState.DM_INBOX)
@@ -396,27 +473,10 @@ object InstagramScreenClassifier {
         if (hasSinglePostNode && !hasMainFeedContainer && !isBottomFeedOrExploreOrProfileSelected) {
             return ScreenClassification(
                 state = InstagramScreenState.SINGLE_POST,
-                dmButtonNodeIndex = explicitDmButtonIndex,
+                dmButtonNodeIndex = resolvedDmIndex,
                 homeTabNodeIndex = homeTabIndex,
                 itemSignature = singlePostAuthor ?: "single_post"
             )
-        }
-
-        // Geometry fallback for top-right DM icon on Home Feed when Litho strips resource IDs & descriptions
-        val resolvedDmIndex = explicitDmButtonIndex ?: if ((hasMainFeedContainer || isHomeSelected) && !hasExploreContainer && screenWidth > 0 && screenHeight > 0) {
-            val maxTop = (screenHeight * 0.16).toInt()
-            val maxBottom = (screenHeight * 0.22).toInt()
-            val minLeft = (screenWidth * 0.78).toInt()
-            nodes.filter { n ->
-                n.isClickable &&
-                    n.bounds.width > 0 &&
-                    n.bounds.height > 0 &&
-                    n.bounds.top in 0..maxTop &&
-                    n.bounds.bottom <= maxBottom &&
-                    n.bounds.left >= minLeft
-            }.maxByOrNull { it.bounds.right }?.index
-        } else {
-            null
         }
 
         val hasRecognizedNonDmSurface = resolvedDmIndex != null ||
@@ -436,6 +496,131 @@ object InstagramScreenClassifier {
             dmButtonNodeIndex = resolvedDmIndex,
             homeTabNodeIndex = homeTabIndex
         )
+    }
+
+    private fun findBottomMiddleMessagesTab(
+        nodes: List<UiNode>,
+        byIndex: Map<Int, UiNode>,
+        childrenByParent: Map<Int?, List<UiNode>>,
+        effectiveWidth: Int,
+        bottomBarMinTop: Int
+    ): UiNode? {
+        if (effectiveWidth <= 0) return null
+
+        val bottomClickables = nodes.filter { n ->
+            n.isClickable &&
+                n.bounds.width in 1..(effectiveWidth / 2) &&
+                n.bounds.height > 0 &&
+                n.bounds.top >= bottomBarMinTop &&
+                !hasClickableAncestorInBottomBar(n, byIndex, bottomBarMinTop)
+        }
+
+        if (bottomClickables.size !in 4..6) return null
+
+        val minCenterX = (effectiveWidth * 0.38).toInt()
+        val maxCenterX = (effectiveWidth * 0.62).toInt()
+
+        val centerTab = bottomClickables.firstOrNull { tab ->
+            val centerX = (tab.bounds.left + tab.bounds.right) / 2
+            centerX in minCenterX..maxCenterX
+        } ?: return null
+
+        if (isExternalAppNodeOrTree(centerTab, byIndex, childrenByParent)) return null
+        if (isCreatePostTab(centerTab, childrenByParent)) return null
+
+        return centerTab
+    }
+
+    private fun hasClickableAncestorInBottomBar(
+        node: UiNode,
+        byIndex: Map<Int, UiNode>,
+        bottomBarMinTop: Int
+    ): Boolean {
+        var current = node.parentIndex?.let { byIndex[it] }
+        var depth = 0
+        while (current != null && depth < 5) {
+            if (current.isClickable && current.bounds.top >= bottomBarMinTop) return true
+            current = current.parentIndex?.let { byIndex[it] }
+            depth++
+        }
+        return false
+    }
+
+    private fun isNodeInBottomBar(
+        node: UiNode,
+        byIndex: Map<Int, UiNode>,
+        bottomBarMinTop: Int
+    ): Boolean {
+        if (node.bounds.bottom > 0 && node.bounds.top >= bottomBarMinTop) return true
+        var current: UiNode? = node
+        var depth = 0
+        while (current != null && depth < 5) {
+            val id = current.viewId.lowercase()
+            if (id.contains("tab_bar") || id.contains("bottom_nav")) return true
+            if (current.bounds.bottom > 0 && current.bounds.top >= bottomBarMinTop) return true
+            current = current.parentIndex?.let { byIndex[it] }
+            depth++
+        }
+        return false
+    }
+
+    private fun isNodeOrHierarchySelected(
+        node: UiNode,
+        byIndex: Map<Int, UiNode>,
+        childrenByParent: Map<Int?, List<UiNode>>
+    ): Boolean {
+        if (node.isSelected) return true
+        val parent = node.parentIndex?.let { byIndex[it] }
+        if (parent?.isSelected == true) return true
+        val children = childrenByParent[node.index].orEmpty()
+        return children.any { it.isSelected }
+    }
+
+    private fun isExternalAppNodeOrTree(
+        node: UiNode,
+        byIndex: Map<Int, UiNode>,
+        childrenByParent: Map<Int?, List<UiNode>>
+    ): Boolean {
+        if (hasExternalAppToken(node)) return true
+        val parent = node.parentIndex?.let { byIndex[it] }
+        if (parent != null && hasExternalAppToken(parent)) return true
+        val children = childrenByParent[node.index].orEmpty()
+        return children.any { hasExternalAppToken(it) }
+    }
+
+    private fun hasExternalAppToken(node: UiNode): Boolean {
+        val id = node.viewId.lowercase()
+        val desc = node.contentDesc.trim().lowercase()
+        val text = node.text.trim().lowercase()
+        return EXTERNAL_APP_TOKENS.any { token ->
+            id.contains(token) || desc.contains(token) || text.contains(token)
+        }
+    }
+
+    private fun isCreatePostTab(
+        node: UiNode,
+        childrenByParent: Map<Int?, List<UiNode>>
+    ): Boolean {
+        val all = listOf(node) + childrenByParent[node.index].orEmpty()
+        return all.any { item ->
+            val id = item.viewId.lowercase()
+            val desc = item.contentDesc.trim().lowercase()
+            val text = item.text.trim().lowercase()
+            CREATE_POST_TOKENS.any { tok -> id.contains(tok) || desc == tok || desc.startsWith("$tok,") || text == tok }
+        }
+    }
+
+    private fun matchesInternalDmLabel(raw: String): Boolean {
+        if (raw.isEmpty()) return false
+        if (raw.contains("send message") || EXTERNAL_APP_TOKENS.any { raw.contains(it) }) return false
+        if (DM_UNREAD_SUBSTRINGS.any { raw.contains(it) }) return true
+        return INTERNAL_DM_LABEL_PREFIXES.any { prefix ->
+            raw == prefix ||
+                raw.startsWith("$prefix,") ||
+                raw.startsWith("$prefix ") ||
+                raw.startsWith("$prefix:") ||
+                raw.startsWith("$prefix،")
+        }
     }
 
     private fun containsSearchToken(value: String): Boolean {

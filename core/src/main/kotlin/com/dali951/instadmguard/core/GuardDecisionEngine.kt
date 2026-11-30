@@ -9,7 +9,11 @@ enum class ScrollOrientation {
 sealed interface GuardAction {
     data object AllowAndHideShield : GuardAction
     data object HoldShieldCooldown : GuardAction
-    data class ClickNode(val nodeIndex: Int, val showShield: Boolean) : GuardAction
+    data class ClickNode(
+        val nodeIndex: Int,
+        val showShield: Boolean,
+        val countAsBlock: Boolean = false
+    ) : GuardAction
     data class NavigateBack(val showShield: Boolean, val countAsBlock: Boolean) : GuardAction
 }
 
@@ -46,7 +50,6 @@ class GuardDecisionEngine(
 
         return when (classification.state) {
             InstagramScreenState.TRANSIENT -> {
-                // Cold-start splash or uninflated intermediate transition frame: never fire BACK blindly
                 GuardAction.AllowAndHideShield
             }
 
@@ -65,16 +68,27 @@ class GuardDecisionEngine(
                 if (shouldAllowSingleDmMedia(classification, settings, nowMs, isScrollEvent, scrollOrientation)) {
                     GuardAction.AllowAndHideShield
                 } else {
+                    val enteredFromDmThread = lastSafeState == InstagramScreenState.DM_THREAD
                     lastSafeState = null
                     activeSingleMediaSignature = null
                     if (isCoolingDown(nowMs)) {
                         GuardAction.HoldShieldCooldown
                     } else {
                         lastActionMs = nowMs
-                        GuardAction.NavigateBack(
-                            showShield = settings.visualShieldEnabled,
-                            countAsBlock = true
-                        )
+                        // If bottom-middle Messages tab is visible on the Reels tab (and we didn't open a modal from DM_THREAD),
+                        // jump straight to Messages tab in one tap instead of pressing Back!
+                        if (!enteredFromDmThread && classification.dmButtonNodeIndex != null) {
+                            GuardAction.ClickNode(
+                                nodeIndex = classification.dmButtonNodeIndex,
+                                showShield = settings.visualShieldEnabled,
+                                countAsBlock = true
+                            )
+                        } else {
+                            GuardAction.NavigateBack(
+                                showShield = settings.visualShieldEnabled,
+                                countAsBlock = true
+                            )
+                        }
                     }
                 }
             }
@@ -134,7 +148,6 @@ class GuardDecisionEngine(
             return true
         }
 
-        // Check if signature changed to a second Reel/post
         val observedSig = classification.itemSignature
         if (observedSig != null) {
             if (currentSig == INITIAL_SIGNATURE_PLACEHOLDER) {
@@ -145,7 +158,6 @@ class GuardDecisionEngine(
             }
         }
 
-        // Check if user scrolled vertically past the settle window (horizontal carousel swipes remain allowed)
         if (isScrollEvent &&
             scrollOrientation == ScrollOrientation.VERTICAL &&
             (nowMs - singleMediaEntryMs) >= SINGLE_MEDIA_SETTLE_MS
