@@ -215,4 +215,53 @@ class GuardDecisionEngineTest {
             engine.evaluate(reelsTabWithBottomDmButton, settings, nowMs = 1_000L)
         )
     }
+
+    @Test
+    fun jumpsToDmsOnColdLaunchThenMasksFeedUnderStoriesWhenUserOpensHomeTab() {
+        val engine = GuardDecisionEngine(cooldownMs = 400L)
+        val settings = GuardSettings(masterEnabled = true)
+        val homeScreen = ScreenClassification(
+            state = InstagramScreenState.HOME_FEED,
+            dmButtonNodeIndex = 7,
+            storiesTrayBottomPx = 540,
+            bottomBarTopPx = 2220
+        )
+
+        // 1. Cold launch on Home Feed -> auto-clicks bottom-middle Messages tab!
+        assertEquals(
+            GuardAction.ClickNode(nodeIndex = 7),
+            engine.evaluate(homeScreen, settings, nowMs = 1_000L)
+        )
+
+        // 2. Lands in DM Inbox -> session is now active inside Instagram
+        assertEquals(
+            GuardAction.Allow,
+            engine.evaluate(ScreenClassification(InstagramScreenState.DM_INBOX), settings, nowMs = 1_250L)
+        )
+
+        // 3. User manually taps Home tab to check Stories -> stays on Home and masks everything underneath Stories!
+        assertEquals(
+            GuardAction.MaskHomeFeedUnderStories(topPx = 540, bottomPx = 2220),
+            engine.evaluate(homeScreen, settings, nowMs = 3_000L)
+        )
+
+        // 4. User taps a Story circle -> fullscreen Story viewer opens, mask hides immediately (Allow)
+        assertEquals(
+            GuardAction.Allow,
+            engine.evaluate(ScreenClassification(InstagramScreenState.DM_AUXILIARY), settings, nowMs = 4_000L)
+        )
+
+        // 5. User closes Story back to Home tab -> mask re-covers the feed underneath Stories
+        assertEquals(
+            GuardAction.MaskHomeFeedUnderStories(topPx = 540, bottomPx = 2220),
+            engine.evaluate(homeScreen, settings, nowMs = 8_000L)
+        )
+
+        // 6. User leaves Instagram and re-opens later -> cold launch jumps straight to Messages again!
+        engine.onInstagramBackgrounded()
+        assertEquals(
+            GuardAction.ClickNode(nodeIndex = 7),
+            engine.evaluate(homeScreen, settings, nowMs = 20_000L)
+        )
+    }
 }

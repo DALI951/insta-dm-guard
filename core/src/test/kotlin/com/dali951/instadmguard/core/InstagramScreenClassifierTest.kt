@@ -135,7 +135,7 @@ class InstagramScreenClassifierTest {
             UiNode(index = 8, parentIndex = 0, contentDesc = "Profile", isClickable = true, bounds = NodeBounds(864, 2220, 1080, 2400))
         )
         val result = InstagramScreenClassifier.classify(modernHomeFeed, screenWidth = 1080, screenHeight = 2400)
-        assertEquals(InstagramScreenState.OUTSIDE_DM, result.state)
+        assertEquals(InstagramScreenState.HOME_FEED, result.state)
         assertEquals(5, result.dmButtonNodeIndex)
 
         // Litho stripped labels on bottom bar: geometry picks the middle bottom tab (index 5) and NEVER top-right (index 2)!
@@ -150,8 +150,51 @@ class InstagramScreenClassifierTest {
             UiNode(index = 7, parentIndex = 0, isClickable = true, bounds = NodeBounds(864, 2220, 1080, 2400))
         )
         val geoResult = InstagramScreenClassifier.classify(lithoStrippedModernFeed, screenWidth = 1080, screenHeight = 2400)
-        assertEquals(InstagramScreenState.OUTSIDE_DM, geoResult.state)
+        assertEquals(InstagramScreenState.HOME_FEED, geoResult.state)
         assertEquals(5, geoResult.dmButtonNodeIndex)
+    }
+
+    @Test
+    fun allowsStoriesHighlightsNotesAndInstancesAndExtractsHomeStoriesTrayBounds() {
+        // 1. Fullscreen Story viewer (Instagram internally names Story viewer "reel_viewer_*")
+        val storyViewerNodes = listOf(
+            UiNode(index = 0, parentIndex = null, viewId = "com.instagram.android:id/reel_viewer_root"),
+            UiNode(index = 1, parentIndex = 0, contentDesc = "Story by @bestfriend"),
+            UiNode(index = 2, parentIndex = 0, text = "Send message", isClickable = true)
+        )
+        assertEquals(
+            InstagramScreenState.DM_AUXILIARY,
+            InstagramScreenClassifier.classify(storyViewerNodes).state
+        )
+
+        // 2. Notes viewer / creation sheet ("instances" / ephemeral status)
+        val notesSheetNodes = listOf(
+            UiNode(index = 0, parentIndex = null, viewId = "com.instagram.android:id/direct_notes_Creation_root"),
+            UiNode(index = 1, parentIndex = 0, text = "Share a thought...")
+        )
+        assertEquals(
+            InstagramScreenState.DM_AUXILIARY,
+            InstagramScreenClassifier.classify(notesSheetNodes).state
+        )
+
+        // 3. Home screen with Stories tray at y = 180..540 and Bottom nav bar at y = 2220..2400
+        val homeWithStoriesTray = listOf(
+            UiNode(index = 0, parentIndex = null, viewId = "com.instagram.android:id/main_feed_container", bounds = NodeBounds(0, 0, 1080, 2400)),
+            UiNode(index = 1, parentIndex = 0, viewId = "com.instagram.android:id/reel_tray_container", bounds = NodeBounds(0, 180, 1080, 540)),
+            UiNode(index = 2, parentIndex = 1, contentDesc = "Your story", isClickable = true, bounds = NodeBounds(24, 195, 230, 525)),
+            UiNode(index = 3, parentIndex = 1, contentDesc = "Story by @alex, unseen", isClickable = true, bounds = NodeBounds(250, 195, 456, 525)),
+            UiNode(index = 4, parentIndex = 0, viewId = "com.instagram.android:id/row_feed_photo_profile_imageview", bounds = NodeBounds(0, 560, 1080, 1850)),
+            UiNode(index = 5, parentIndex = 0, contentDesc = "Home", isSelected = true, isClickable = true, bounds = NodeBounds(0, 2220, 216, 2400)),
+            UiNode(index = 6, parentIndex = 0, contentDesc = "Reels", isClickable = true, bounds = NodeBounds(216, 2220, 432, 2400)),
+            UiNode(index = 7, parentIndex = 0, contentDesc = "Messages", isClickable = true, bounds = NodeBounds(432, 2220, 648, 2400)),
+            UiNode(index = 8, parentIndex = 0, contentDesc = "Search and explore", isClickable = true, bounds = NodeBounds(648, 2220, 864, 2400)),
+            UiNode(index = 9, parentIndex = 0, contentDesc = "Profile", isClickable = true, bounds = NodeBounds(864, 2220, 1080, 2400))
+        )
+        val homeClassification = InstagramScreenClassifier.classify(homeWithStoriesTray, screenWidth = 1080, screenHeight = 2400)
+        assertEquals(InstagramScreenState.HOME_FEED, homeClassification.state)
+        assertEquals(540, homeClassification.storiesTrayBottomPx)
+        assertEquals(2220, homeClassification.bottomBarTopPx)
+        assertEquals(7, homeClassification.dmButtonNodeIndex)
     }
 
     @Test

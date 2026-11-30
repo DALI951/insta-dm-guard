@@ -9,6 +9,10 @@ enum class ScrollOrientation {
 sealed interface GuardAction {
     data object Allow : GuardAction
     data object WaitCooldown : GuardAction
+    data class MaskHomeFeedUnderStories(
+        val topPx: Int,
+        val bottomPx: Int
+    ) : GuardAction
     data class ClickNode(
         val nodeIndex: Int,
         val countAsBlock: Boolean = false
@@ -25,6 +29,7 @@ class GuardDecisionEngine(
     private var activeSingleMediaSignature: String? = null
     private var singleMediaEntryMs: Long = Long.MIN_VALUE
     private var singleMediaBlocked: Boolean = false
+    private var needsInitialDmOpen: Boolean = true
 
     fun resetSession() {
         lastActionMs = Long.MIN_VALUE
@@ -32,6 +37,13 @@ class GuardDecisionEngine(
         lastSafeStateMs = Long.MIN_VALUE
         activeSingleMediaSignature = null
         singleMediaEntryMs = Long.MIN_VALUE
+        singleMediaBlocked = false
+        needsInitialDmOpen = true
+    }
+
+    fun onInstagramBackgrounded() {
+        needsInitialDmOpen = true
+        activeSingleMediaSignature = null
         singleMediaBlocked = false
     }
 
@@ -55,11 +67,36 @@ class GuardDecisionEngine(
             InstagramScreenState.DM_INBOX,
             InstagramScreenState.DM_THREAD,
             InstagramScreenState.DM_AUXILIARY -> {
+                needsInitialDmOpen = false
                 lastSafeState = classification.state
                 lastSafeStateMs = nowMs
                 activeSingleMediaSignature = null
                 singleMediaBlocked = false
                 GuardAction.Allow
+            }
+
+            InstagramScreenState.HOME_FEED -> {
+                activeSingleMediaSignature = null
+                singleMediaBlocked = false
+
+                // On cold/fresh Instagram launch, automatically open Direct Messages first.
+                // Once inside Instagram, tapping the Home tab lets the user view Stories at the top
+                // while masking all feed posts underneath the Stories bar!
+                if (needsInitialDmOpen && classification.dmButtonNodeIndex != null) {
+                    if (isCoolingDown(nowMs)) {
+                        GuardAction.WaitCooldown
+                    } else {
+                        lastActionMs = nowMs
+                        GuardAction.ClickNode(nodeIndex = classification.dmButtonNodeIndex)
+                    }
+                } else {
+                    val topPx = classification.storiesTrayBottomPx ?: 540
+                    val bottomPx = classification.bottomBarTopPx ?: 2160
+                    GuardAction.MaskHomeFeedUnderStories(
+                        topPx = topPx,
+                        bottomPx = bottomPx
+                    )
+                }
             }
 
             InstagramScreenState.REELS,

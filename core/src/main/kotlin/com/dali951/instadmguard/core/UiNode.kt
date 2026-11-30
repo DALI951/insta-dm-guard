@@ -29,6 +29,7 @@ enum class InstagramScreenState {
     DM_INBOX,
     DM_THREAD,
     DM_AUXILIARY,
+    HOME_FEED,
     REELS,
     SINGLE_POST,
     OUTSIDE_DM,
@@ -39,5 +40,7 @@ data class ScreenClassification(
     val state: InstagramScreenState,
     val dmButtonNodeIndex: Int? = null,
     val homeTabNodeIndex: Int? = null,
-    val itemSignature: String? = null
+    val itemSignature: String? = null,
+    val storiesTrayBottomPx: Int? = null,
+    val bottomBarTopPx: Int? = null
 )

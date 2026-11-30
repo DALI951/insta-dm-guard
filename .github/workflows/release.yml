@@ -85,6 +85,7 @@ jobs:
           - **Direct Install APK**: Download **InstaDMGuard.apk** below and tap it on your Android phone to install.
           - **Highlights**:
             - Strictly scoped \`AccessibilityService\` (\`com.instagram.android\` ONLY) for battery & privacy.
-            - Auto-jumps straight to Instagram's bottom-middle Direct Messages tab on launch (ignoring external Messenger shortcuts).
-            - Blocks Reels, Stories, Explore, and Home Feed immediately (with optional Single DM-Shared Reel/Post toggle) — clean native transitions with zero screen overlays.
-            - First-Use Setup Wizard, 5-minute temporary pause with live notification timer, and In-App GitHub Releases Auto-Updater."
+            - Auto-jumps straight to Instagram's bottom-middle Direct Messages tab on cold launch (ignoring external Messenger shortcuts).
+            - **Stories, Highlights, Notes, & Ephemeral Media Allowed**: Watch all Stories, Notes, and view-once media normally anywhere.
+            - **Home Page Stories-Only Mode**: When you tap the Home tab, ONLY the Stories bar at the top (plus the bottom tab bar) is visible — all feed posts underneath the Stories bar are hidden and non-scrollable.
+            - Blocks Reels and Explore immediately; includes 5-minute pause timer and In-App GitHub Releases Auto-Updater."

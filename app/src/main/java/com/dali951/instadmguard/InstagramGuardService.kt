@@ -1,9 +1,13 @@
 package com.dali951.instadmguard
 
 import android.accessibilityservice.AccessibilityService
+import android.content.Context
 import android.content.Intent
 import android.graphics.Rect
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.PowerManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import com.dali951.instadmguard.core.GuardAction
@@ -17,10 +21,56 @@ import kotlin.math.abs
 class InstagramGuardService : AccessibilityService() {
 
     private val decisionEngine = GuardDecisionEngine(cooldownMs = ACTION_COOLDOWN_MS)
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var homeFeedMask: HomeFeedMaskController? = null
+    private var isInstagramForegroundTracked = false
+
+    // Lightweight foreground monitor running ONLY while Instagram is active so leaving Instagram
+    // immediately removes any Home under-Stories mask and re-arms cold-launch DM auto-open.
+    private val foregroundWatchdog = object : Runnable {
+        override fun run() {
+            val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+            val interactive = pm?.isInteractive ?: true
+            val activePkg = try {
+                rootInActiveWindow?.packageName?.toString()
+            } catch (_: Exception) {
+                null
+            }
+
+            if (!interactive) {
+                homeFeedMask?.hideImmediate()
+                decisionEngine.onInstagramBackgrounded()
+                isInstagramForegroundTracked = false
+                return
+            }
+
+            if (activePkg != INSTAGRAM_PACKAGE) {
+                homeFeedMask?.hideImmediate()
+                // System UI overlays (notification shade / volume) hide the mask temporarily
+                // without resetting the active Instagram session; switching to launcher/other apps resets it.
+                if (activePkg != null && activePkg != "com.android.systemui" && activePkg != packageName) {
+                    decisionEngine.onInstagramBackgrounded()
+                    isInstagramForegroundTracked = false
+                    return
+                }
+            }
+
+            val settings = GuardPreferencesRepository.currentSnapshot
+            if (!settings.isProtectionActiveAt(System.currentTimeMillis())) {
+                homeFeedMask?.hideImmediate()
+                decisionEngine.resetSession()
+                isInstagramForegroundTracked = false
+                return
+            }
+
+            mainHandler.postDelayed(this, WATCHDOG_INTERVAL_MS)
+        }
+    }
 
     override fun onServiceConnected() {
         super.onServiceConnected()
         GuardPreferencesRepository.init(applicationContext)
+        homeFeedMask = HomeFeedMaskController(this)
         isServiceConnectedLive = true
     }
 
@@ -29,14 +79,21 @@ class InstagramGuardService : AccessibilityService() {
         GuardPreferencesRepository.init(applicationContext)
 
         val pkg = event.packageName?.toString() ?: return
-        if (pkg != INSTAGRAM_PACKAGE) return
+        if (pkg != INSTAGRAM_PACKAGE) {
+            homeFeedMask?.hideImmediate()
+            return
+        }
 
         val now = System.currentTimeMillis()
         val settings = GuardPreferencesRepository.currentSnapshot
         if (!settings.isProtectionActiveAt(now)) {
+            homeFeedMask?.hideImmediate()
             decisionEngine.resetSession()
+            stopForegroundWatchdog()
             return
         }
+
+        ensureForegroundWatchdogRunning()
 
         val root = rootInActiveWindow ?: return
         val uiNodes = ArrayList<UiNode>(128)
@@ -71,10 +128,21 @@ class InstagramGuardService : AccessibilityService() {
         )
 
         when (action) {
-            GuardAction.Allow,
+            GuardAction.Allow -> {
+                homeFeedMask?.hideImmediate()
+            }
+
             GuardAction.WaitCooldown -> Unit
 
+            is GuardAction.MaskHomeFeedUnderStories -> {
+                homeFeedMask?.showUnderStories(
+                    topScreenPx = action.topPx,
+                    bottomScreenPx = action.bottomPx
+                )
+            }
+
             is GuardAction.ClickNode -> {
+                homeFeedMask?.hideImmediate()
                 rawNodes.getOrNull(action.nodeIndex)?.performAction(AccessibilityNodeInfo.ACTION_CLICK)
                 if (action.countAsBlock) {
                     GuardPreferencesRepository.incrementBlockedCount(applicationContext)
@@ -82,12 +150,26 @@ class InstagramGuardService : AccessibilityService() {
             }
 
             is GuardAction.NavigateBack -> {
+                homeFeedMask?.hideImmediate()
                 performGlobalAction(GLOBAL_ACTION_BACK)
                 if (action.countAsBlock) {
                     GuardPreferencesRepository.incrementBlockedCount(applicationContext)
                 }
             }
         }
+    }
+
+    private fun ensureForegroundWatchdogRunning() {
+        if (!isInstagramForegroundTracked) {
+            isInstagramForegroundTracked = true
+            mainHandler.removeCallbacks(foregroundWatchdog)
+            mainHandler.postDelayed(foregroundWatchdog, WATCHDOG_INTERVAL_MS)
+        }
+    }
+
+    private fun stopForegroundWatchdog() {
+        isInstagramForegroundTracked = false
+        mainHandler.removeCallbacks(foregroundWatchdog)
     }
 
     private fun flattenTree(
@@ -175,17 +257,24 @@ class InstagramGuardService : AccessibilityService() {
     }
 
     override fun onInterrupt() {
+        stopForegroundWatchdog()
+        homeFeedMask?.hideImmediate()
         decisionEngine.resetSession()
     }
 
     override fun onUnbind(intent: Intent?): Boolean {
         isServiceConnectedLive = false
+        stopForegroundWatchdog()
+        homeFeedMask?.hideImmediate()
         decisionEngine.resetSession()
         return super.onUnbind(intent)
     }
 
     override fun onDestroy() {
         isServiceConnectedLive = false
+        stopForegroundWatchdog()
+        homeFeedMask?.hideImmediate()
+        homeFeedMask = null
         decisionEngine.resetSession()
         super.onDestroy()
     }
@@ -193,6 +282,7 @@ class InstagramGuardService : AccessibilityService() {
     companion object {
         const val INSTAGRAM_PACKAGE = "com.instagram.android"
         const val ACTION_COOLDOWN_MS = 400L
+        private const val WATCHDOG_INTERVAL_MS = 200L
         private const val MAX_TREE_DEPTH = 28
         private const val MAX_NODE_COUNT = 450
 

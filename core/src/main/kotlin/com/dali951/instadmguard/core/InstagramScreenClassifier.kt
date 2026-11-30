@@ -21,6 +21,8 @@ object InstagramScreenClassifier {
         "منشور جديد"
     )
 
+    // Includes Stories ("reel_viewer", "story_viewer"), Notes ("direct_notes", "notes_"),
+    // and ephemeral/view-once media ("direct_expiring_media", "direct_visual_message", "raven_")
     private val DM_AUX_ID_TOKENS = listOf(
         "ig_call",
         "call_controls",
@@ -31,7 +33,17 @@ object InstagramScreenClassifier {
         "direct_camera",
         "direct_expiring_media",
         "direct_visual_message",
-        "reel_viewer_direct",
+        "expiring_media",
+        "raven_",
+        "reel_viewer",
+        "story_viewer",
+        "stories_viewer",
+        "direct_notes",
+        "notes_",
+        "note_bubble",
+        "note_viewer",
+        "note_creation",
+        "friend_map",
         "gallery_picker",
         "media_picker",
         "camcorder",
@@ -85,9 +97,9 @@ object InstagramScreenClassifier {
         "أماكن"
     )
 
+    // Short-form Reels strictly use "clips_*" in Instagram (Stories use "reel_viewer_*")
     private val REELS_ID_TOKENS = listOf(
         "clips_viewer",
-        "reel_viewer_izer",
         "clips_video_container",
         "clips_item_overlay",
         "clips_audio_attribution",
@@ -103,6 +115,30 @@ object InstagramScreenClassifier {
         "reel by ",
         "reel de ",
         "ريلز من "
+    )
+
+    private val STORY_BY_PREFIXES = listOf(
+        "story by ",
+        "story de ",
+        "قصة "
+    )
+
+    private val STORY_TRAY_ID_TOKENS = listOf(
+        "reel_tray",
+        "story_tray",
+        "stories_tray",
+        "tray_container"
+    )
+
+    private val STORY_ITEM_TOKENS = listOf(
+        "your story",
+        "votre story",
+        "قصتك",
+        "story by ",
+        "story de ",
+        "قصة ",
+        "unseen story",
+        "seen story"
     )
 
     private val DM_THREAD_ID_TOKENS = listOf(
@@ -198,17 +234,13 @@ object InstagramScreenClassifier {
         "row_feed_profile_header"
     )
 
-    private val MAIN_FEED_CONTAINER_TOKENS = listOf(
+    private val HOME_FEED_CONTAINER_TOKENS = listOf(
         "main_feed",
-        "feed_view_pager",
-        "explore_grid",
-        "story_viewer",
-        "reel_viewer"
+        "feed_view_pager"
     )
 
     private val BLOCKED_SURFACE_ID_TOKENS = listOf(
-        "story_viewer",
-        "reel_viewer",
+        "explore_grid",
         "profile_header",
         "action_bar_root"
     )
@@ -232,6 +264,7 @@ object InstagramScreenClassifier {
         var hasDmAux = false
         var hasCallAccept = false
         var hasCallDecline = false
+        var hasStoryByDescription = false
 
         var hasStrongReels = false
         var hasReelByDesc = false
@@ -246,10 +279,11 @@ object InstagramScreenClassifier {
         var hasNotesOrDirectSearch = false
         var isBottomDmTabSelected = false
 
-        var hasMainFeedContainer = false
+        var hasHomeFeedContainer = false
         var hasExploreContainer = false
         var hasKnownBlockedSurface = false
-        var isBottomFeedOrExploreOrProfileSelected = false
+        var isHomeSelected = false
+        var isExploreOrProfileSelected = false
 
         var hasSearchEditField = false
         var hasFocusedSearchInput = false
@@ -263,6 +297,16 @@ object InstagramScreenClassifier {
         var topExplicitDmIndex: Int? = null
         var homeTabIndex: Int? = null
 
+        var explicitStoriesTrayBottom = 0
+        var storyAvatarMaxBottom = 0
+        var headerMaxBottom = 0
+        var detectedBottomBarTop = Int.MAX_VALUE
+
+        val maxHeaderBottomLimit = (effectiveHeight * 0.13).toInt()
+        val maxTrayTopLimit = (effectiveHeight * 0.26).toInt()
+        val minTrayBottomLimit = (effectiveHeight * 0.13).toInt()
+        val maxTrayBottomLimit = (effectiveHeight * 0.39).toInt()
+
         for (node in nodes) {
             val id = node.viewId.lowercase()
             val text = node.text.trim().lowercase()
@@ -271,30 +315,62 @@ object InstagramScreenClassifier {
             val cls = node.className.lowercase()
             val inBottomBar = isNodeInBottomBar(node, byIndex, bottomBarMinTop)
 
+            if (inBottomBar && node.bounds.top in bottomBarMinTop until effectiveHeight && node.bounds.height > 0) {
+                if (node.bounds.top < detectedBottomBarTop) {
+                    detectedBottomBarTop = node.bounds.top
+                }
+            }
+
+            if (node.bounds.top in 1 until maxHeaderBottomLimit && node.bounds.bottom <= maxHeaderBottomLimit && node.isClickable) {
+                if (node.bounds.bottom > headerMaxBottom) {
+                    headerMaxBottom = node.bounds.bottom
+                }
+            }
+
+            // Track Stories tray geometry in the upper portion of the Home screen
+            if (node.bounds.top in 0..maxTrayTopLimit && node.bounds.bottom in minTrayBottomLimit..maxTrayBottomLimit) {
+                val isTrayId = STORY_TRAY_ID_TOKENS.any { id.contains(it) }
+                val isTopHorizontalRecycler = (cls.contains("recyclerview") || cls.contains("horizontalscrollview")) &&
+                    node.bounds.width >= (effectiveWidth * 0.80).toInt()
+                if (isTrayId || isTopHorizontalRecycler) {
+                    if (node.bounds.bottom > explicitStoriesTrayBottom) {
+                        explicitStoriesTrayBottom = node.bounds.bottom
+                    }
+                }
+                if (STORY_ITEM_TOKENS.any { desc.contains(it) || text.contains(it) } || id.contains("reel_tray_item")) {
+                    if (node.bounds.bottom > storyAvatarMaxBottom) {
+                        storyAvatarMaxBottom = node.bounds.bottom
+                    }
+                }
+            }
+
             // Track bottom bar selection & Home tab bridge
             if (id.contains("feed_tab") || desc in HOME_TAB_LABELS || (text in HOME_TAB_LABELS && (inBottomBar || id.contains("tab")))) {
                 if (homeTabIndex == null) {
                     homeTabIndex = resolveClickableIndex(node, byIndex)
                 }
                 if (isNodeOrHierarchySelected(node, byIndex, childrenByParent)) {
-                    isBottomFeedOrExploreOrProfileSelected = true
+                    isHomeSelected = true
                 }
             }
             if ((desc in EXPLORE_TAB_LABELS || desc in PROFILE_TAB_LABELS) && isNodeOrHierarchySelected(node, byIndex, childrenByParent)) {
-                isBottomFeedOrExploreOrProfileSelected = true
+                isExploreOrProfileSelected = true
             }
 
-            if (MAIN_FEED_CONTAINER_TOKENS.any { id.contains(it) }) {
-                hasMainFeedContainer = true
+            if (HOME_FEED_CONTAINER_TOKENS.any { id.contains(it) }) {
+                hasHomeFeedContainer = true
             }
             if (id.contains("explore_grid")) {
                 hasExploreContainer = true
             }
-            if (BLOCKED_SURFACE_ID_TOKENS.any { id.contains(it) } || desc.startsWith("story by ")) {
+            if (BLOCKED_SURFACE_ID_TOKENS.any { id.contains(it) }) {
                 hasKnownBlockedSurface = true
             }
+            if (STORY_BY_PREFIXES.any { desc.startsWith(it) }) {
+                hasStoryByDescription = true
+            }
 
-            // 1. DM_AUXILIARY checks
+            // 1. DM_AUXILIARY checks (includes Stories, Highlights, Notes, Calls, Ephemeral media)
             if (DM_AUX_ID_TOKENS.any { id.contains(it) }) {
                 hasDmAux = true
             }
@@ -391,7 +467,6 @@ object InstagramScreenClassifier {
                         isBottomDmTabSelected = true
                     }
                 } else if (topExplicitDmIndex == null) {
-                    // Legacy internal top-bar Direct button (strictly excluding "messenger" cross-app icons)
                     val isLegacyInboxId = id.contains("action_bar_inbox_button") || id.contains("direct_inbox_button")
                     val isStrictDirectDesc = desc == "direct" || desc.startsWith("direct,") ||
                         DM_UNREAD_SUBSTRINGS.any { desc.contains(it) }
@@ -402,7 +477,9 @@ object InstagramScreenClassifier {
             }
         }
 
-        // Bottom-middle 5-tab geometry fallback (when Litho strips labels on the bottom navigation bar)
+        val isBottomFeedOrExploreOrProfileSelected = isHomeSelected || isExploreOrProfileSelected
+
+        // Bottom-middle 5-tab geometry fallback
         val bottomMiddleTab = findBottomMiddleMessagesTab(
             nodes = nodes,
             byIndex = byIndex,
@@ -419,6 +496,11 @@ object InstagramScreenClassifier {
             ?: topExplicitDmIndex
 
         if (hasCallAccept && hasCallDecline) {
+            hasDmAux = true
+        }
+
+        // Fullscreen Story viewer without explicit ID (e.g., "Story by @..." when NOT on Home feed / bottom tab bar)
+        if (hasStoryByDescription && !hasHomeFeedContainer && !isHomeSelected && homeTabIndex == null && !hasStrongReels) {
             hasDmAux = true
         }
 
@@ -458,7 +540,7 @@ object InstagramScreenClassifier {
         }
 
         val hasDmInboxHeuristic = !isBottomFeedOrExploreOrProfileSelected &&
-            !hasMainFeedContainer &&
+            !hasHomeFeedContainer &&
             !hasExploreContainer &&
             exploreFilterTabMatches < 2 &&
             (isBottomDmTabSelected ||
@@ -470,7 +552,7 @@ object InstagramScreenClassifier {
             return ScreenClassification(state = InstagramScreenState.DM_INBOX)
         }
 
-        if (hasSinglePostNode && !hasMainFeedContainer && !isBottomFeedOrExploreOrProfileSelected) {
+        if (hasSinglePostNode && !hasHomeFeedContainer && !isBottomFeedOrExploreOrProfileSelected) {
             return ScreenClassification(
                 state = InstagramScreenState.SINGLE_POST,
                 dmButtonNodeIndex = resolvedDmIndex,
@@ -479,12 +561,35 @@ object InstagramScreenClassifier {
             )
         }
 
+        // Home Page (Stories bar at top, feed underneath to be masked when user visits Home)
+        if (!hasExploreContainer && !isExploreOrProfileSelected && exploreFilterTabMatches < 2 &&
+            (isHomeSelected || hasHomeFeedContainer)
+        ) {
+            val resolvedTrayBottom = when {
+                explicitStoriesTrayBottom > 0 -> explicitStoriesTrayBottom
+                storyAvatarMaxBottom > 0 -> storyAvatarMaxBottom + 8
+                else -> (effectiveHeight * 0.245).toInt()
+            }
+            val resolvedBottomBarTop = if (detectedBottomBarTop != Int.MAX_VALUE) {
+                detectedBottomBarTop
+            } else {
+                (effectiveHeight * 0.90).toInt()
+            }
+
+            return ScreenClassification(
+                state = InstagramScreenState.HOME_FEED,
+                dmButtonNodeIndex = resolvedDmIndex,
+                homeTabNodeIndex = homeTabIndex,
+                storiesTrayBottomPx = resolvedTrayBottom,
+                bottomBarTopPx = resolvedBottomBarTop
+            )
+        }
+
         val hasRecognizedNonDmSurface = resolvedDmIndex != null ||
             homeTabIndex != null ||
-            hasMainFeedContainer ||
             hasExploreContainer ||
             hasKnownBlockedSurface ||
-            isBottomFeedOrExploreOrProfileSelected ||
+            isExploreOrProfileSelected ||
             exploreFilterTabMatches >= 2
 
         if (!hasRecognizedNonDmSurface) {
