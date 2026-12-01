@@ -13,6 +13,7 @@ data class NodeBounds(
 data class UiNode(
     val index: Int,
     val parentIndex: Int?,
+    val packageName: String = "com.instagram.android",
     val viewId: String = "",
     val text: String = "",
     val contentDesc: String = "",

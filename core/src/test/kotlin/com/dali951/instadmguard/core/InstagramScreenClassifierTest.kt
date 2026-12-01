@@ -349,4 +349,33 @@ class InstagramScreenClassifierTest {
             InstagramScreenClassifier.classify(exploreSearch).state
         )
     }
+
+    @Test
+    fun neverClicksCloseAllOrNonInstagramRecentsScreenEvenWithBottomMiddleButton() {
+        // Simulates trailing Instagram event arriving right as Samsung One UI Recents becomes active:
+        // 4 app suggestions + "Close all" right in the bottom middle (432..648, y=2220..2400).
+        val samsungRecentsWithPkg = listOf(
+            UiNode(index = 0, parentIndex = null, packageName = "com.sec.android.app.launcher", bounds = NodeBounds(0, 0, 1080, 2400)),
+            UiNode(index = 1, parentIndex = 0, packageName = "com.sec.android.app.launcher", isClickable = true, bounds = NodeBounds(40, 2220, 210, 2380)),
+            UiNode(index = 2, parentIndex = 0, packageName = "com.sec.android.app.launcher", isClickable = true, bounds = NodeBounds(230, 2220, 400, 2380)),
+            UiNode(index = 3, parentIndex = 0, packageName = "com.sec.android.app.launcher", text = "Close all", isClickable = true, bounds = NodeBounds(432, 2220, 648, 2380)),
+            UiNode(index = 4, parentIndex = 0, packageName = "com.sec.android.app.launcher", isClickable = true, bounds = NodeBounds(680, 2220, 850, 2380)),
+            UiNode(index = 5, parentIndex = 0, packageName = "com.sec.android.app.launcher", isClickable = true, bounds = NodeBounds(870, 2220, 1040, 2380))
+        )
+        val pkgResult = InstagramScreenClassifier.classify(samsungRecentsWithPkg, screenWidth = 1080, screenHeight = 2400)
+        assertEquals(InstagramScreenState.TRANSIENT, pkgResult.state)
+        assertEquals(null, pkgResult.dmButtonNodeIndex)
+
+        // Even if packageName were missing, "Close all" / "Clear all" or 5 buttons with zero Instagram tab/ID context must NEVER match!
+        val unlabeledCloseAllBar = listOf(
+            UiNode(index = 0, parentIndex = null, bounds = NodeBounds(0, 0, 1080, 2400)),
+            UiNode(index = 1, parentIndex = 0, isClickable = true, bounds = NodeBounds(40, 2220, 210, 2380)),
+            UiNode(index = 2, parentIndex = 0, isClickable = true, bounds = NodeBounds(230, 2220, 400, 2380)),
+            UiNode(index = 3, parentIndex = 0, text = "Close all", isClickable = true, bounds = NodeBounds(432, 2220, 648, 2380)),
+            UiNode(index = 4, parentIndex = 0, isClickable = true, bounds = NodeBounds(680, 2220, 850, 2380)),
+            UiNode(index = 5, parentIndex = 0, isClickable = true, bounds = NodeBounds(870, 2220, 1040, 2380))
+        )
+        val noPkgResult = InstagramScreenClassifier.classify(unlabeledCloseAllBar, screenWidth = 1080, screenHeight = 2400)
+        assertEquals(null, noPkgResult.dmButtonNodeIndex)
+    }
 }

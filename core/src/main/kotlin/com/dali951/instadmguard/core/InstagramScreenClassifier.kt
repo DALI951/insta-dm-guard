@@ -2,13 +2,23 @@ package com.dali951.instadmguard.core
 
 object InstagramScreenClassifier {
 
-    private val EXTERNAL_APP_TOKENS = listOf(
+    const val INSTAGRAM_PACKAGE = "com.instagram.android"
+
+    private val EXTERNAL_OR_SYSTEM_BUTTON_TOKENS = listOf(
         "messenger",
         "facebook",
         "threads",
         "whatsapp",
         "barcelona",
-        "orca"
+        "orca",
+        "close all",
+        "clear all",
+        "fermer tout",
+        "tout fermer",
+        "إغلاق الكل",
+        "مسح الكل",
+        "split screen",
+        "app info"
     )
 
     private val CREATE_POST_TOKENS = listOf(
@@ -21,8 +31,6 @@ object InstagramScreenClassifier {
         "منشور جديد"
     )
 
-    // Includes Stories ("reel_viewer", "story_viewer"), Notes ("direct_notes", "notes_"),
-    // and ephemeral/view-once media ("direct_expiring_media", "direct_visual_message", "raven_")
     private val DM_AUX_ID_TOKENS = listOf(
         "ig_call",
         "call_controls",
@@ -97,7 +105,6 @@ object InstagramScreenClassifier {
         "أماكن"
     )
 
-    // Short-form Reels strictly use "clips_*" in Instagram (Stories use "reel_viewer_*")
     private val REELS_ID_TOKENS = listOf(
         "clips_viewer",
         "clips_video_container",
@@ -254,6 +261,11 @@ object InstagramScreenClassifier {
             return ScreenClassification(InstagramScreenState.TRANSIENT)
         }
 
+        // Strict package gate: if the active window root or nodes belong to a launcher/Recents/other app, never act!
+        if (nodes.any { it.packageName.isNotEmpty() && it.packageName != INSTAGRAM_PACKAGE }) {
+            return ScreenClassification(InstagramScreenState.TRANSIENT)
+        }
+
         val effectiveWidth = maxOf(screenWidth, nodes.maxOfOrNull { it.bounds.right } ?: screenWidth)
         val effectiveHeight = maxOf(screenHeight, nodes.maxOfOrNull { it.bounds.bottom } ?: screenHeight)
         val bottomBarMinTop = if (effectiveHeight > 0) (effectiveHeight * 0.78).toInt() else Int.MAX_VALUE
@@ -261,6 +273,7 @@ object InstagramScreenClassifier {
         val byIndex = nodes.associateBy { it.index }
         val childrenByParent = nodes.groupBy { it.parentIndex }
 
+        var hasInstagramViewIdOrTab = false
         var hasDmAux = false
         var hasCallAccept = false
         var hasCallDecline = false
@@ -299,10 +312,8 @@ object InstagramScreenClassifier {
 
         var explicitStoriesTrayBottom = 0
         var storyAvatarMaxBottom = 0
-        var headerMaxBottom = 0
         var detectedBottomBarTop = Int.MAX_VALUE
 
-        val maxHeaderBottomLimit = (effectiveHeight * 0.13).toInt()
         val maxTrayTopLimit = (effectiveHeight * 0.26).toInt()
         val minTrayBottomLimit = (effectiveHeight * 0.13).toInt()
         val maxTrayBottomLimit = (effectiveHeight * 0.39).toInt()
@@ -315,19 +326,16 @@ object InstagramScreenClassifier {
             val cls = node.className.lowercase()
             val inBottomBar = isNodeInBottomBar(node, byIndex, bottomBarMinTop)
 
+            if (id.startsWith("com.instagram.android:")) {
+                hasInstagramViewIdOrTab = true
+            }
+
             if (inBottomBar && node.bounds.top in bottomBarMinTop until effectiveHeight && node.bounds.height > 0) {
                 if (node.bounds.top < detectedBottomBarTop) {
                     detectedBottomBarTop = node.bounds.top
                 }
             }
 
-            if (node.bounds.top in 1 until maxHeaderBottomLimit && node.bounds.bottom <= maxHeaderBottomLimit && node.isClickable) {
-                if (node.bounds.bottom > headerMaxBottom) {
-                    headerMaxBottom = node.bounds.bottom
-                }
-            }
-
-            // Track Stories tray geometry in the upper portion of the Home screen
             if (node.bounds.top in 0..maxTrayTopLimit && node.bounds.bottom in minTrayBottomLimit..maxTrayBottomLimit) {
                 val isTrayId = STORY_TRAY_ID_TOKENS.any { id.contains(it) }
                 val isTopHorizontalRecycler = (cls.contains("recyclerview") || cls.contains("horizontalscrollview")) &&
@@ -346,12 +354,16 @@ object InstagramScreenClassifier {
 
             // Track bottom bar selection & Home tab bridge
             if (id.contains("feed_tab") || desc in HOME_TAB_LABELS || (text in HOME_TAB_LABELS && (inBottomBar || id.contains("tab")))) {
+                hasInstagramViewIdOrTab = true
                 if (homeTabIndex == null) {
                     homeTabIndex = resolveClickableIndex(node, byIndex)
                 }
                 if (isNodeOrHierarchySelected(node, byIndex, childrenByParent)) {
                     isHomeSelected = true
                 }
+            }
+            if (desc in EXPLORE_TAB_LABELS || desc in PROFILE_TAB_LABELS || desc in REELS_TAB_LABELS) {
+                hasInstagramViewIdOrTab = true
             }
             if ((desc in EXPLORE_TAB_LABELS || desc in PROFILE_TAB_LABELS) && isNodeOrHierarchySelected(node, byIndex, childrenByParent)) {
                 isExploreOrProfileSelected = true
@@ -370,7 +382,7 @@ object InstagramScreenClassifier {
                 hasStoryByDescription = true
             }
 
-            // 1. DM_AUXILIARY checks (includes Stories, Highlights, Notes, Calls, Ephemeral media)
+            // 1. DM_AUXILIARY checks
             if (DM_AUX_ID_TOKENS.any { id.contains(it) }) {
                 hasDmAux = true
             }
@@ -453,8 +465,8 @@ object InstagramScreenClassifier {
                 singlePostAuthor = text
             }
 
-            // 6. Internal Instagram Messages button detection (NEVER external Messenger/Facebook/Threads!)
-            if (!isExternalAppNodeOrTree(node, byIndex, childrenByParent)) {
+            // 6. Internal Instagram Messages button detection
+            if (!isForbiddenButtonNodeOrTree(node, byIndex, childrenByParent)) {
                 val isDirectTabId = id.contains("direct_tab")
                 val isInternalDmDesc = matchesInternalDmLabel(desc) || (inBottomBar && matchesInternalDmLabel(text))
 
@@ -479,14 +491,19 @@ object InstagramScreenClassifier {
 
         val isBottomFeedOrExploreOrProfileSelected = isHomeSelected || isExploreOrProfileSelected
 
-        // Bottom-middle 5-tab geometry fallback
-        val bottomMiddleTab = findBottomMiddleMessagesTab(
-            nodes = nodes,
-            byIndex = byIndex,
-            childrenByParent = childrenByParent,
-            effectiveWidth = effectiveWidth,
-            bottomBarMinTop = bottomBarMinTop
-        )
+        // Bottom-middle 5-tab geometry fallback ONLY when confirmed inside an Instagram UI hierarchy
+        val bottomMiddleTab = if (hasInstagramViewIdOrTab) {
+            findBottomMiddleMessagesTab(
+                nodes = nodes,
+                byIndex = byIndex,
+                childrenByParent = childrenByParent,
+                effectiveWidth = effectiveWidth,
+                bottomBarMinTop = bottomBarMinTop
+            )
+        } else {
+            null
+        }
+
         if (bottomMiddleTab != null && isNodeOrHierarchySelected(bottomMiddleTab, byIndex, childrenByParent)) {
             isBottomDmTabSelected = true
         }
@@ -499,7 +516,6 @@ object InstagramScreenClassifier {
             hasDmAux = true
         }
 
-        // Fullscreen Story viewer without explicit ID (e.g., "Story by @..." when NOT on Home feed / bottom tab bar)
         if (hasStoryByDescription && !hasHomeFeedContainer && !isHomeSelected && homeTabIndex == null && !hasStrongReels) {
             hasDmAux = true
         }
@@ -561,7 +577,6 @@ object InstagramScreenClassifier {
             )
         }
 
-        // Home Page (Stories bar at top, feed underneath to be masked when user visits Home)
         if (!hasExploreContainer && !isExploreOrProfileSelected && exploreFilterTabMatches < 2 &&
             (isHomeSelected || hasHomeFeedContainer)
         ) {
@@ -630,7 +645,7 @@ object InstagramScreenClassifier {
             centerX in minCenterX..maxCenterX
         } ?: return null
 
-        if (isExternalAppNodeOrTree(centerTab, byIndex, childrenByParent)) return null
+        if (isForbiddenButtonNodeOrTree(centerTab, byIndex, childrenByParent)) return null
         if (isCreatePostTab(centerTab, childrenByParent)) return null
 
         return centerTab
@@ -681,23 +696,23 @@ object InstagramScreenClassifier {
         return children.any { it.isSelected }
     }
 
-    private fun isExternalAppNodeOrTree(
+    private fun isForbiddenButtonNodeOrTree(
         node: UiNode,
         byIndex: Map<Int, UiNode>,
         childrenByParent: Map<Int?, List<UiNode>>
     ): Boolean {
-        if (hasExternalAppToken(node)) return true
+        if (hasForbiddenToken(node)) return true
         val parent = node.parentIndex?.let { byIndex[it] }
-        if (parent != null && hasExternalAppToken(parent)) return true
+        if (parent != null && hasForbiddenToken(parent)) return true
         val children = childrenByParent[node.index].orEmpty()
-        return children.any { hasExternalAppToken(it) }
+        return children.any { hasForbiddenToken(it) }
     }
 
-    private fun hasExternalAppToken(node: UiNode): Boolean {
+    private fun hasForbiddenToken(node: UiNode): Boolean {
         val id = node.viewId.lowercase()
         val desc = node.contentDesc.trim().lowercase()
         val text = node.text.trim().lowercase()
-        return EXTERNAL_APP_TOKENS.any { token ->
+        return EXTERNAL_OR_SYSTEM_BUTTON_TOKENS.any { token ->
             id.contains(token) || desc.contains(token) || text.contains(token)
         }
     }
@@ -717,7 +732,7 @@ object InstagramScreenClassifier {
 
     private fun matchesInternalDmLabel(raw: String): Boolean {
         if (raw.isEmpty()) return false
-        if (raw.contains("send message") || EXTERNAL_APP_TOKENS.any { raw.contains(it) }) return false
+        if (raw.contains("send message") || EXTERNAL_OR_SYSTEM_BUTTON_TOKENS.any { raw.contains(it) }) return false
         if (DM_UNREAD_SUBSTRINGS.any { raw.contains(it) }) return true
         return INTERNAL_DM_LABEL_PREFIXES.any { prefix ->
             raw == prefix ||

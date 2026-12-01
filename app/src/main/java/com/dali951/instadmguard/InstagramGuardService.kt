@@ -10,6 +10,7 @@ import android.os.Looper
 import android.os.PowerManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
 import com.dali951.instadmguard.core.GuardAction
 import com.dali951.instadmguard.core.GuardDecisionEngine
 import com.dali951.instadmguard.core.InstagramScreenClassifier
@@ -25,18 +26,10 @@ class InstagramGuardService : AccessibilityService() {
     private var homeFeedMask: HomeFeedMaskController? = null
     private var isInstagramForegroundTracked = false
 
-    // Lightweight foreground monitor running ONLY while Instagram is active so leaving Instagram
-    // immediately removes any Home under-Stories mask and re-arms cold-launch DM auto-open.
     private val foregroundWatchdog = object : Runnable {
         override fun run() {
             val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
             val interactive = pm?.isInteractive ?: true
-            val activePkg = try {
-                rootInActiveWindow?.packageName?.toString()
-            } catch (_: Exception) {
-                null
-            }
-
             if (!interactive) {
                 homeFeedMask?.hideImmediate()
                 decisionEngine.onInstagramBackgrounded()
@@ -44,10 +37,21 @@ class InstagramGuardService : AccessibilityService() {
                 return
             }
 
+            if (isLauncherOrRecentsVisible()) {
+                homeFeedMask?.hideImmediate()
+                decisionEngine.onInstagramBackgrounded()
+                isInstagramForegroundTracked = false
+                return
+            }
+
+            val activePkg = try {
+                rootInActiveWindow?.packageName?.toString()
+            } catch (_: Exception) {
+                null
+            }
+
             if (activePkg != INSTAGRAM_PACKAGE) {
                 homeFeedMask?.hideImmediate()
-                // System UI overlays (notification shade / volume) hide the mask temporarily
-                // without resetting the active Instagram session; switching to launcher/other apps resets it.
                 if (activePkg != null && activePkg != "com.android.systemui" && activePkg != packageName) {
                     decisionEngine.onInstagramBackgrounded()
                     isInstagramForegroundTracked = false
@@ -93,9 +97,29 @@ class InstagramGuardService : AccessibilityService() {
             return
         }
 
-        ensureForegroundWatchdogRunning()
+        // CRITICAL GUARD: Trailing Instagram events can arrive right as the user opens Android Recents /
+        // App Switcher (e.g., Samsung One UI com.sec.android.app.launcher). Verify the live active window
+        // AND interactive windows belong strictly to Instagram and NOT Recents/Launcher before inspecting!
+        if (isLauncherOrRecentsVisible()) {
+            homeFeedMask?.hideImmediate()
+            decisionEngine.onInstagramBackgrounded()
+            stopForegroundWatchdog()
+            return
+        }
 
         val root = rootInActiveWindow ?: return
+        val rootPkg = root.packageName?.toString() ?: ""
+        if (rootPkg != INSTAGRAM_PACKAGE) {
+            homeFeedMask?.hideImmediate()
+            if (rootPkg.isNotEmpty() && rootPkg != "com.android.systemui" && rootPkg != packageName) {
+                decisionEngine.onInstagramBackgrounded()
+                stopForegroundWatchdog()
+            }
+            return
+        }
+
+        ensureForegroundWatchdogRunning()
+
         val uiNodes = ArrayList<UiNode>(128)
         val rawNodes = ArrayList<AccessibilityNodeInfo>(128)
         val scratchRect = Rect()
@@ -135,28 +159,83 @@ class InstagramGuardService : AccessibilityService() {
             GuardAction.WaitCooldown -> Unit
 
             is GuardAction.MaskHomeFeedUnderStories -> {
-                homeFeedMask?.showUnderStories(
-                    topScreenPx = action.topPx,
-                    bottomScreenPx = action.bottomPx
-                )
+                if (isInstagramStillForegroundAndNoRecents()) {
+                    homeFeedMask?.showUnderStories(
+                        topScreenPx = action.topPx,
+                        bottomScreenPx = action.bottomPx
+                    )
+                } else {
+                    homeFeedMask?.hideImmediate()
+                }
             }
 
             is GuardAction.ClickNode -> {
                 homeFeedMask?.hideImmediate()
-                rawNodes.getOrNull(action.nodeIndex)?.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-                if (action.countAsBlock) {
-                    GuardPreferencesRepository.incrementBlockedCount(applicationContext)
+                val target = rawNodes.getOrNull(action.nodeIndex)
+                // Re-verify both target node package and live foreground window right before clicking!
+                if (target != null &&
+                    target.packageName?.toString() == INSTAGRAM_PACKAGE &&
+                    isInstagramStillForegroundAndNoRecents()
+                ) {
+                    target.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                    if (action.countAsBlock) {
+                        GuardPreferencesRepository.incrementBlockedCount(applicationContext)
+                    }
                 }
             }
 
             is GuardAction.NavigateBack -> {
                 homeFeedMask?.hideImmediate()
-                performGlobalAction(GLOBAL_ACTION_BACK)
-                if (action.countAsBlock) {
-                    GuardPreferencesRepository.incrementBlockedCount(applicationContext)
+                if (isInstagramStillForegroundAndNoRecents()) {
+                    performGlobalAction(GLOBAL_ACTION_BACK)
+                    if (action.countAsBlock) {
+                        GuardPreferencesRepository.incrementBlockedCount(applicationContext)
+                    }
                 }
             }
         }
+    }
+
+    private fun isInstagramStillForegroundAndNoRecents(): Boolean {
+        if (isLauncherOrRecentsVisible()) return false
+        val currentRootPkg = try {
+            rootInActiveWindow?.packageName?.toString()
+        } catch (_: Exception) {
+            null
+        }
+        return currentRootPkg == INSTAGRAM_PACKAGE
+    }
+
+    private fun isLauncherOrRecentsVisible(): Boolean {
+        val interactiveWindows = try {
+            windows
+        } catch (_: Exception) {
+            null
+        } ?: return false
+
+        for (win in interactiveWindows) {
+            if (win.type != AccessibilityWindowInfo.TYPE_APPLICATION) continue
+            val winPkg = try {
+                win.root?.packageName?.toString()?.lowercase()
+            } catch (_: Exception) {
+                null
+            } ?: continue
+
+            if (winPkg == INSTAGRAM_PACKAGE || winPkg == packageName.lowercase()) continue
+
+            // If a Launcher / Recents / Overview window is visible (even mid-swipe into Recents!)
+            // or another app window has focus, abort immediately so we NEVER click "Close all"!
+            if (winPkg.contains("launcher") ||
+                winPkg.contains("recents") ||
+                winPkg.contains("quickstep") ||
+                winPkg.contains("miui.home") ||
+                win.isFocused ||
+                win.isActive
+            ) {
+                return true
+            }
+        }
+        return false
     }
 
     private fun ensureForegroundWatchdogRunning() {
@@ -189,6 +268,7 @@ class InstagramGuardService : AccessibilityService() {
             UiNode(
                 index = myIndex,
                 parentIndex = parentIndex,
+                packageName = node.packageName?.toString() ?: "",
                 viewId = node.viewIdResourceName ?: "",
                 text = node.text?.toString() ?: "",
                 contentDesc = node.contentDescription?.toString() ?: "",
